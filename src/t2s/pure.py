@@ -71,9 +71,7 @@ def split_paragraphs(
     text: str, maximum_characters: int | None = None
 ) -> tuple[str, ...]:
     unified = text.replace("\r\n", "\n").replace("\r", "\n")
-    normalized = (
-        normalize(paragraph) for paragraph in re.split(r"\n[ \t]*\n+", unified)
-    )
+    normalized = (normalize(paragraph) for paragraph in re.split(r"\n+", unified))
     expanded = (
         split_long_paragraph(paragraph, maximum_characters)
         if maximum_characters

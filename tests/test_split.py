@@ -69,12 +69,14 @@ def test_blank_lines_with_spaces_and_crlf() -> None:
     assert split_paragraphs(text) == ("One.", "Two.", "Three.")
 
 
+def test_split_on_single_newlines() -> None:
+    text = "First para.\nSecond para.\nThird para."
+    assert split_paragraphs(text) == ("First para.", "Second para.", "Third para.")
+
+
 def test_internal_whitespace_collapsed() -> None:
-    text = "Wrapped\nline one\ncontinues here.\n\nSecond\ttabbed\npara."
-    assert split_paragraphs(text) == (
-        "Wrapped line one continues here.",
-        "Second tabbed para.",
-    )
+    text = "Second\ttabbed  para."
+    assert split_paragraphs(text) == ("Second tabbed para.",)
 
 
 def test_empty_paragraphs_dropped() -> None:
