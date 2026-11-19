@@ -2,35 +2,57 @@
 
 ## Style of programming
 
-- Write in **functional style with explicit effect tracking**:
-  - Pure functions are the default: same inputs, same output, no side
-    effects.
-  - Effects are not hidden: any function that performs I/O, logging,
-    random, or time is typed as returning `IO[...]` (see
-    `src/t2s/monads.py`) and composed with `io_bind`/`io_map`/
-    `result_bind_io` like any other value. `IO` values are descriptions
-    of effects and are run only at the outermost boundary (`main`, or a
-    thin adapter such as `src/t2s/effects.py`); everything else takes
-    inputs and returns values.
-  - Never mutate data. Treat all inputs as immutable. Return new values
-    instead of modifying existing ones.
-  - Prefer expressions over statements: comprehensions, ternaries, and
-    `match` instead of accumulator loops and reassignment.
-  - Structured data uses `@dataclass(frozen=True)` (or `NamedTuple`);
-    plain functions are the default; classes only when a protocol or
-    framework demands them. The single sanctioned exception is
-    `Reference` in `src/t2s/monads.py` - a deliberately mutable,
-    lock-protected cell for concurrency and stream state, which may only
-    be created, read, and written through the `IO` operations in
-    `monads.py`. Do not "fix" `Reference` to be frozen and do not create
-    new mutable state outside it.
-  - No global or module-level mutable state, no singletons. Module-level
-    constants are `Final`.
-  - Prefer `functools.reduce`, `itertools`, `map`/`filter`, or
-    comprehensions over imperative loops when it stays readable.
-  - Prefer raising no exceptions for expected control flow: return
-    `None`, a sentinel, or an explicit result type (`Success | Failure`
-    via union types) instead.
+Write in **functional style with explicit effect tracking**:
+
+- Pure functions are the default: same inputs, same output, no side
+  effects.
+- Effects are not hidden: any function that performs I/O, logging,
+  randomness, or time returns an explicit effect value and composes it
+  using shared effect operations. Effects run only at the outermost
+  boundary (an entry point or a thin adapter); everything else takes
+  inputs and returns values.
+- Never mutate data. Treat all inputs as immutable. Return new values
+  instead of modifying existing ones.
+- Prefer expressions over statements: comprehensions, ternaries, and
+  `match` instead of accumulator loops and reassignment.
+- Structured data uses `@dataclass(frozen=True)` (or `NamedTuple`);
+  plain functions are the default; classes only when a protocol or
+  framework demands them.
+- No global or module-level mutable state, no singletons. Module-level
+  constants are `Final`.
+- Prefer `functools.reduce`, `itertools`, `map`/`filter`, or
+  comprehensions over imperative loops when it stays readable.
+- Prefer raising no exceptions for expected control flow: return an
+  explicit result type (`Success | Failure` via union types) instead.
+
+## Parse, don't validate
+
+- Untrusted input (CLI arguments, environment variables, TOML/JSON
+  files, HTTP responses, cache files, stdin) is **parsed once at the
+  boundary** into types whose construction guarantees the invariants -
+  never checked with a boolean and passed onward in its original wide
+  type.
+- Downstream functions take the parsed types and never re-check what the
+  types already guarantee. A repeated `isinstance`, a duplicated shape
+  walk, or a re-validation of data a boundary already parsed is a bug:
+  the parse result was dropped, so put it in a type instead.
+- `validate_*` functions that return `bool` or another result without a
+  refined value while the caller keeps using the original value are
+  forbidden - validation without refinement. A `validate` that must stay
+  (e.g. a cross-field invariant between two already-parsed types)
+  returns a verdict type that carries the check's result, not the
+  unchanged input.
+- Predicate helpers (`is_*` with `TypeIs`) are boundary vocabulary only:
+  they must narrow to the most precise type available and must not
+  de-type refined values back to `object` or bare `str`.
+- State is encoded, not flagged. Pairs like `validated: bool` +
+  `problem: str` have impossible combinations; model the outcome as a
+  union of frozen variants (e.g.
+  `ValidatedOutput | UnvalidatedOutput(problem)`) and `match` on it.
+- Silent coercion is not parsing: a parser that turns unparseable input
+  into a default (`0`, `""`, `0.0`) hides corruption. Represent absence
+  and invalid input as distinct explicit result variants, and let the
+  caller decide what each outcome means.
 
 ## Naming
 
@@ -46,9 +68,7 @@
 
 ## Documentation
 
-- This is an application, not a library: the README is the user
-  documentation and type annotations are the contract. Do not write
-  docstrings.
+- Do not write docstrings.
 - Comments are allowed **only to explain _why_** - reasoning, intent,
   trade-offs, or constraints that the code itself cannot express (e.g.
   why an unusual approach was chosen, why an obvious-looking alternative
@@ -64,9 +84,9 @@
 - Strictly follow **PEP 8** (style, imports ordering). The exception is
   line length, that will be enforced by `ruff`.
 - Imports: absolute, sorted per PEP 8; no wildcard imports.
-- Exceptions: raise specific exception types - built-in ones or the
-  project's own exceptions from `src/t2s/errors.py` (a typed error
-  taxonomy replaces string-matching messages). Never bare `except:`.
+- Exceptions: raise specific exception types - built-in ones or typed
+  exceptions defined by the project (a typed error taxonomy replaces
+  string-matching messages). Never bare `except:`.
 
 ### PEP 20 - the Zen of Python
 
@@ -104,30 +124,29 @@ where a precise type can be written.
 ### PEP 604 / PEP 585 - modern union and builtin generics
 
 Use the modern syntax introduced by PEP 604 and PEP 585 for unions and
-generic containers - `X | Y` instead of `typing.Union`/`Optional`, and
-builtin generics (`list[int]`, `dict[str, int]`, `tuple[int, ...]`)
-instead of `typing.List`/`Dict`/`Tuple`. `typing.Optional[X]` and
-`typing.Union[X, Y]` are legacy - never write them.
+generic containers - `X | Y` instead of `typing.Union`, and builtin
+generics (`list[int]`, `dict[str, int]`, `tuple[int, ...]`) instead of
+`typing.List`/`Dict`/`Tuple`. `typing.Union[X, Y]` is legacy - never
+write it.
 
 ```python
-def find_user(identifier: int) -> User | None:
+def find_user(identifier: int) -> UserLookupResult:
     ...
 
 def lengths(texts: list[str]) -> dict[str, int]:
     return {text: len(text) for text in texts}
 ```
 
-Do not "fix" `int | None` to `Optional[int]`, and do not rewrite
-`list[int]` to `List[int]` - the modern forms are intentional and are
-the only accepted spelling.
+Do not rewrite `X | Y` as `typing.Union[X, Y]` or `list[int]` as
+`List[int]` - the modern forms are intentional and are the only accepted
+spelling.
 
 ### PEP 557 - frozen dataclasses for structured data
 
 Structured data is modeled with `@dataclass(frozen=True, slots=True)`
 (PEP 557), which makes instances immutable and hashable, or with
 `NamedTuple` when a tuple interface fits. Never define a dataclass
-without `frozen=True` (the only exception is the `Reference` cell
-described above), and never mutate a dataclass instance - use
+without `frozen=True`, and never mutate a dataclass instance - use
 `dataclasses.replace` to derive a modified copy.
 
 ```python
@@ -169,9 +188,9 @@ class ConnectionSettings:
 
 `Protocol` classes are the one exemption - they are implemented
 duck-typed, and mypy rejects `@final` on protocols with abstract
-members. The narrow framework-mandated exceptions already present
-(`BaseException` subclasses for control flow, `argparse.Action`
-subclasses) do not generalize: do not add new ones without a _why_.
+members. Framework-mandated exceptions (`BaseException` subclasses for
+control flow, `argparse.Action` subclasses) do not generalize: do not
+add new ones without a _why_.
 
 ### PEP 634 - structural pattern matching
 
@@ -221,27 +240,41 @@ except OSError, ValueError:
     ...
 ```
 
-This is valid Python 3.14+ syntax (PEP 758) and is used throughout the
-codebase. It is NOT a tuple of exceptions, NOT a typo, and NOT legacy
-Python 2 syntax. Never add parentheses around such exception lists,
-never rewrite them to `(OSError, ValueError)`, and never flag them as
-errors. Parentheses are only required when an `as` clause is used:
+This is valid Python 3.14+ syntax (PEP 758). It is NOT a tuple of
+exceptions, NOT a typo, and NOT legacy Python 2 syntax. Never add
+parentheses around such exception lists, never rewrite them to
+`(OSError, ValueError)`, and never flag them as errors. Parentheses are
+only required when an `as` clause is used:
 
 ```python
 except (json.JSONDecodeError, UnicodeDecodeError) as error:
     ...
 ```
 
-The project targets Python >= 3.15 (`requires-python` in
-`pyproject.toml`), so this syntax is fully supported by the runtime,
-`ruff`, and `mypy`.
+Use this syntax only when the supported Python versions and tooling
+support PEP 758.
 
-## Output
+## Keep changes focused
 
-- Return complete, runnable code - no placeholders, no TODOs, no
-  stubbed-out bodies. The one legitimate use of `...` is as the body of
-  `Protocol` methods and stub definitions; `...` anywhere else in
-  delivered code is a placeholder.
+- Make the smallest cohesive change. Touch only task-related files: no
+  unrelated cleanup, formatting, dependency upgrades, or refactoring.
+- Match surrounding naming, formatting, error handling, and test
+  patterns. Reuse existing abstractions; do not add one for a single
+  use.
+- Preserve unrelated user changes; never overwrite or delete work you
+  did not create.
+- Deliver complete implementations: no placeholders, disabled logic, or
+  unfinished branches.
+
+## Handle version control conservatively
+
+- Inspect repository status before and after editing so existing user
+  work remains visible.
+- Do not commit, push, rebase, reset, clean, or rewrite version-control
+  state unless explicitly requested; never force push, skip hooks, or
+  amend another author's commit.
+- Commit only intended files; never commit secrets or local environment
+  files.
 
 ## Before finishing
 
@@ -253,6 +286,6 @@ uv run pyright
 uv run pytest -q
 ```
 
-CI (`.github/workflows/ci.yml`) runs exactly these checks - with
-`uv format --check` instead of the format command, and `--locked` on the
-`uv run` invocations - so all five must pass locally before you finish.
+Run the project's configured formatter, linter, strict type checks, and
+full test suite. Ensure that every check performed by CI also passes
+locally before you finish.
