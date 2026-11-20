@@ -1,6 +1,7 @@
 import os
 import wave
 from pathlib import Path
+from typing import final
 
 LOG_ENVIRONMENT_VARIABLE: str = "T2S_FAKE_PTTS_LOG"
 FAIL_TEXT_ENVIRONMENT_VARIABLE: str = "T2S_FAKE_PTTS_FAIL_TEXT"
@@ -15,6 +16,7 @@ def append_log(line: str) -> None:
             sink.write(f"{line}\n")
 
 
+@final
 class TTS:
     def __init__(
         self,

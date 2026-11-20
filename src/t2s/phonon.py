@@ -4,7 +4,15 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import UnionType
-from typing import Any, Protocol, final, get_args, get_origin, get_type_hints
+from typing import (
+    Any,
+    Final,
+    Protocol,
+    final,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from t2s.errors import PhononSynthesisError, StartupError
 from t2s.monads import (
@@ -20,6 +28,9 @@ from t2s.monads import (
     read_reference,
     write_reference,
 )
+
+upsample_resampler_precision: Final = 28
+upsample_resampler_filter_size: Final = 64
 
 
 @final
@@ -93,8 +104,6 @@ def parse_phonon_settings(
     options: Sequence[str],
 ) -> Result[PhononSettings, StartupError]:
     annotations = get_type_hints(PhononSettings)
-    # keys are dataclass field names validated just above, so the target
-    # types are exactly the annotations already checked against `raw`
     overrides: dict[str, Any] = {}
     for option in options:
         key, separator, raw = option.partition("=")
@@ -170,7 +179,6 @@ class PhononPlan:
 
 
 def make_phonon_plan(settings: PhononSettings) -> IO[PhononPlan]:
-    # the annotation pins the cell type; mypy otherwise infers Reference[None]
     model: IO[Reference[PhononSpeechModel | None]] = make_reference(None)
     return io_map(
         model,
@@ -181,9 +189,6 @@ def make_phonon_plan(settings: PhononSettings) -> IO[PhononPlan]:
 def run_ffmpeg(
     path: Path, sample_rate: int, upsampled_path: Path
 ) -> CompletedProcess[str]:
-    # precision and filter_size are raised from their defaults so the 24 kHz
-    # model output is upsampled with as little ringing as possible, matching
-    # what a browser-grade resampler delivers
     return subprocess.run(
         (
             "ffmpeg",
@@ -193,7 +198,7 @@ def run_ffmpeg(
             "-i",
             str(path),
             "-af",
-            f"aresample={sample_rate}:resampler=swr:precision=28:filter_size=64",
+            f"aresample={sample_rate}:resampler=swr:precision={upsample_resampler_precision}:filter_size={upsample_resampler_filter_size}",
             "-ar",
             str(sample_rate),
             str(upsampled_path),
@@ -233,8 +238,6 @@ def phonon_render(plan: PhononPlan, text: str, path: Path) -> IO[None]:
         try:
             model.save(str(path), text, voice=plan.settings.voice)
         except Exception as error:
-            # the Rust binding raises heterogeneous exception types, so the
-            # catch has to be broad; the detail keeps the original shape
             raise PhononSynthesisError(f"{type(error).__name__}: {error}") from error
         if plan.settings.sample_rate is not None:
             io_run(resampled_wav(path, plan.settings.sample_rate))

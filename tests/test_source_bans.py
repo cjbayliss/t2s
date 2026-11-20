@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-SOURCE_ROOTS = (REPO / "t2s", REPO / "tests")
+SOURCE_ROOTS = (REPO / "src" / "t2s", REPO / "tests")
 DOCSTRING_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
 

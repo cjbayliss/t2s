@@ -66,10 +66,12 @@ def lift_success[B](value: B) -> Success[B]:
 
 
 @final
-@dataclass(slots=True)
 class Reference[A]:
-    lock: threading.Lock
-    value: A
+    __slots__ = ("lock", "value")
+
+    def __init__(self, lock: threading.Lock, value: A) -> None:
+        self.lock = lock
+        self.value = value
 
 
 def make_reference[A](initial: A) -> IO[Reference[A]]:
