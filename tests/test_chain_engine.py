@@ -3,13 +3,14 @@ import queue
 import time
 import wave
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast, final
 
 import pytest
 
-from t2s.app import engine_warnings
+from t2s.app import App, engine_warnings, restart_if_stalled
 from t2s.engines import (
     AudioLibrary,
     MiniaudioModule,
@@ -18,6 +19,7 @@ from t2s.engines import (
     engine_current_index,
     engine_play,
     engine_prime,
+    engine_reset,
     engine_stop_stream,
     ensure_device,
     load_audio_library,
@@ -27,19 +29,23 @@ from t2s.engines import (
     pull,
     pull_frames,
     set_stream_format,
+    stream_stalled,
 )
 from t2s.errors import AudioLoadError, SimulatedDeviceError
-from t2s.monads import IO, io, io_run, read_reference
+from t2s.monads import IO, io, io_run, modify_reference, read_reference
 from t2s.pure import (
+    AppState,
     EngineEvent,
     StreamChained,
     StreamCrashed,
     StreamFinished,
     StreamState,
+    cache_key,
     frames_to_bytes,
     gap_bytes,
     stream_play,
 )
+from t2s.synthesis import SayPlan, make_worker, path_for
 
 try:
     import miniaudio
@@ -154,6 +160,118 @@ def test_stop_stream_and_replay(tmp_path: Path) -> None:
     again = drain(engine, 4)
     assert b"".join(again) == b"\x01\x02" * 4
     assert first == [b"\x01\x02"]
+
+
+def test_fresh_play_is_not_stalled(tmp_path: Path) -> None:
+    data = make_wav(tmp_path, "a.raw", b"\x01\x02" * 4)
+    engine = make_raw_engine(chunk_bytes=2)
+    io_run(engine_play(engine, 0, data))
+
+    assert not io_run(stream_stalled(engine, 0.05))
+    drain(engine, 1)
+    assert not io_run(stream_stalled(engine, 0.05))
+
+
+def test_frozen_progress_is_stalled(tmp_path: Path) -> None:
+    data = make_wav(tmp_path, "a.raw", b"\x01\x02" * 4)
+    engine = make_raw_engine(chunk_bytes=2)
+    io_run(engine_play(engine, 0, data))
+
+    io_run(
+        modify_reference(
+            engine.cell,
+            lambda cell: replace(cell, progress_at=time.monotonic() - 1.0),
+        )
+    )
+    assert io_run(stream_stalled(engine, 0.05))
+    drain(engine, 1)
+    assert not io_run(stream_stalled(engine, 0.05))
+
+
+def test_idle_stream_is_never_stalled(tmp_path: Path) -> None:
+    data = make_wav(tmp_path, "a.raw", b"\x01\x02" * 2)
+    engine = make_raw_engine(chunk_bytes=2)
+    io_run(engine_play(engine, 0, data))
+    io_run(engine_stop_stream(engine))
+
+    io_run(
+        modify_reference(
+            engine.cell,
+            lambda cell: replace(cell, progress_at=time.monotonic() - 1.0),
+        )
+    )
+    assert io_run(engine_current_index(engine)) is None
+    assert not io_run(stream_stalled(engine, 0.05))
+
+
+def test_reset_device_closes_and_reopens(tmp_path: Path) -> None:
+    data = make_wav(tmp_path, "a.raw", b"\x01\x02" * 4)
+    engine = make_raw_engine(chunk_bytes=2)
+    io_run(engine_play(engine, 0, data))
+    drain(engine, 1)
+
+    io_run(engine_reset(engine))
+    cell = io_run(read_reference(engine.cell))
+    assert cell.device is None
+
+    io_run(engine_play(engine, 0, data))
+    assert b"".join(drain(engine, 4)) == b"\x01\x02" * 4
+
+
+def make_watchdog_app(engine: StreamEngine, tmp_path: Path) -> App:
+    paragraphs = ("paragraph one",)
+    keys = (cache_key(("LEI16@22050",), paragraphs[0]),)
+    worker = io_run(
+        make_worker(paragraphs, keys, tmp_path / "cache", SayPlan(command=("true",)))
+    )
+    (tmp_path / "cache").mkdir()
+    return App(
+        paragraphs=paragraphs,
+        start_index=0,
+        width=72,
+        use_ansi=False,
+        key_source=None,
+        synthesis_worker=worker,
+        engine=engine,
+        stall_timeout_seconds=0.05,
+    )
+
+
+def test_stall_watchdog_replays_current_paragraph(tmp_path: Path) -> None:
+    engine = make_raw_engine(chunk_bytes=2)
+    app = make_watchdog_app(engine, tmp_path)
+    data = tmp_path / "a.raw"
+    data.write_bytes(b"\x01\x02" * 4)
+    rendered = path_for(app.synthesis_worker, 0)
+    data.replace(rendered)
+    io_run(engine_play(engine, 0, rendered))
+    state = AppState(index=0, paragraph_count=1, mode="playing")
+
+    io_run(
+        modify_reference(
+            engine.cell,
+            lambda cell: replace(cell, progress_at=time.monotonic() - 1.0),
+        )
+    )
+    restarted = io_run(restart_if_stalled(app, state))
+
+    assert restarted.had_errors
+    assert restarted.mode == "playing"
+    assert io_run(engine_current_index(app.engine)) == 0
+
+
+def test_live_playback_is_left_alone(tmp_path: Path) -> None:
+    app = make_watchdog_app(make_raw_engine(chunk_bytes=2), tmp_path)
+    data = tmp_path / "a.raw"
+    data.write_bytes(b"\x01\x02" * 4)
+    rendered = path_for(app.synthesis_worker, 0)
+    data.replace(rendered)
+    io_run(engine_play(app.engine, 0, rendered))
+    state = AppState(index=0, paragraph_count=1, mode="playing")
+
+    untouched = io_run(restart_if_stalled(app, state))
+
+    assert untouched is state
 
 
 def test_fail_start_simulates_device_error(tmp_path: Path) -> None:

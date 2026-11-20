@@ -382,7 +382,13 @@ class Warn:
     text: str
 
 
-type Effect = TryPlay | StopStream | ClearFailure | SyncTo | Note | Warn
+@final
+@dataclass(frozen=True, slots=True)
+class ResetDevice:
+    pass
+
+
+type Effect = TryPlay | StopStream | ClearFailure | SyncTo | Note | Warn | ResetDevice
 type Effects = tuple[Effect, ...]
 
 

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from conftest import wait_until
 
+import t2s.synthesis as synthesis
+from t2s.errors import SaySynthesisError
 from t2s.monads import io_run
 from t2s.pure import cache_key, prefetch_window
 from t2s.synthesis import (
@@ -91,6 +93,56 @@ def test_failure_then_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         io_run(clear_failure(worker, 1))
         monkeypatch.delenv("FAKE_SAY_FAIL_TEXT")
         assert rendered_path(worker, 1).exists()
+    finally:
+        io_run(stop_worker(worker))
+
+
+def test_one_shot_signal_crash_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_SAY_CRASH_ONCE_TEXT", "jinx")
+    monkeypatch.setenv("FAKE_SAY_ATTEMPT_MARKER", str(tmp_path / "attempt"))
+    paragraphs = ["fine one", "jinxed paragraph", "fine two"]
+    worker, _ = spawn_worker(tmp_path, paragraphs, ahead=3)
+    try:
+        io_run(set_cursor(worker, 0))
+        assert rendered_path(worker, 0).exists()
+        assert rendered_path(worker, 1).exists()
+        assert rendered_path(worker, 2).exists()
+    finally:
+        io_run(stop_worker(worker))
+
+
+def test_persistent_signal_crash_fails_the_paragraph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_SAY_CRASH_TEXT", "jinx")
+    paragraphs = ["fine one", "jinxed paragraph", "fine two"]
+    worker, _ = spawn_worker(tmp_path, paragraphs, ahead=3)
+    try:
+        io_run(set_cursor(worker, 0))
+        assert rendered_path(worker, 0).exists()
+        failed = io_run(ensure(worker, 1))
+        assert isinstance(failed, SynthesisFailed)
+        assert isinstance(failed.error, SaySynthesisError)
+        assert failed.error.exit_code < 0
+    finally:
+        io_run(stop_worker(worker))
+
+
+def test_hung_say_is_killed_and_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_SAY_STALL_TEXT", "jinx")
+    monkeypatch.setenv("FAKE_SAY_ATTEMPT_MARKER", str(tmp_path / "attempt"))
+    monkeypatch.setattr(synthesis, "say_timeout_seconds", lambda paragraph: 0.3)
+    paragraphs = ["fine one", "jinxed paragraph", "fine two"]
+    worker, _ = spawn_worker(tmp_path, paragraphs, ahead=3)
+    try:
+        io_run(set_cursor(worker, 0))
+        assert rendered_path(worker, 0).exists()
+        assert rendered_path(worker, 1).exists()
+        assert rendered_path(worker, 2).exists()
     finally:
         io_run(stop_worker(worker))
 

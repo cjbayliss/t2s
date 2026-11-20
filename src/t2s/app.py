@@ -7,10 +7,10 @@ import sys
 import termios
 import tty
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import reduce
 from pathlib import Path
-from typing import final
+from typing import Final, final
 
 from t2s.effects import path_exists, print_error, print_line
 from t2s.engines import (
@@ -21,6 +21,8 @@ from t2s.engines import (
     engine_current_index,
     engine_play,
     engine_prime,
+    engine_reset,
+    engine_stalled,
     engine_stop_stream,
     load_audio_library,
     make_engine,
@@ -51,6 +53,7 @@ from t2s.pure import (
     EngineEvent,
     Note,
     PlayOutcome,
+    ResetDevice,
     StopStream,
     SyncTo,
     TryPlay,
@@ -83,6 +86,8 @@ from t2s.synthesis import (
     start_worker,
     stop_worker,
 )
+
+playback_stall_timeout_seconds: Final = 2.0
 
 
 @final
@@ -318,6 +323,7 @@ class App:
     key_source: KeySource | None
     synthesis_worker: SynthesisWorker
     engine: Engine
+    stall_timeout_seconds: float = playback_stall_timeout_seconds
 
 
 def perform(app: App, state: AppState, effect: Effect) -> IO[tuple[AppState, Effects]]:
@@ -329,6 +335,8 @@ def perform(app: App, state: AppState, effect: Effect) -> IO[tuple[AppState, Eff
             )
         case StopStream():
             return io_map(engine_stop_stream(app.engine), lambda _: (state, ()))
+        case ResetDevice():
+            return io_map(engine_reset(app.engine), lambda _: (state, ()))
         case ClearFailure(index):
             return io_map(
                 clear_failure(app.synthesis_worker, index), lambda _: (state, ())
@@ -471,7 +479,30 @@ def restore_terminal(app: App) -> IO[None]:
 
 
 def tick(app: App, state: AppState) -> IO[AppState]:
-    return io_bind(poll_keys(app, state), lambda polled: drain_events(app, polled))
+    def ticked() -> AppState:
+        polled = io_run(poll_keys(app, state))
+        drained = io_run(drain_events(app, polled))
+        return io_run(restart_if_stalled(app, drained))
+
+    return io(ticked)
+
+
+def restart_if_stalled(app: App, state: AppState) -> IO[AppState]:
+    def restarted() -> AppState:
+        if state.mode != "playing":
+            return state
+        if not io_run(engine_stalled(app.engine, app.stall_timeout_seconds)):
+            return state
+        index = io_run(engine_current_index(app.engine))
+        target = index if index is not None else state.index
+        effects: Effects = (
+            Warn("! playback stalled - restarting the audio device"),
+            ResetDevice(),
+            TryPlay(target, "restarted"),
+        )
+        return io_run(interpret(app, replace(state, had_errors=True), effects))
+
+    return io(restarted)
 
 
 def wait_for_key(app: App) -> IO[bool]:

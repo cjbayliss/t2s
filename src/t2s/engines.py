@@ -2,6 +2,7 @@ import contextlib
 import queue
 import subprocess
 import threading
+import time
 import wave
 from array import array
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
@@ -211,6 +212,7 @@ class StreamCellState:
     gap_size_bytes: int
     device: MiniaudioPlaybackDevice | None
     drain_thread: threading.Thread | None
+    progress_at: float = 0.0
 
 
 @final
@@ -376,6 +378,13 @@ def publish_stepped(
         stepped: tuple[bytes | None, tuple[EngineEvent, ...]],
     ) -> IO[bytes | None]:
         chunk, events = stepped
+        if chunk is not None:
+            io_run(
+                modify_reference(
+                    engine.cell,
+                    lambda cell: replace(cell, progress_at=time.monotonic()),
+                )
+            )
         return io_map(report_events(engine, events), lambda _: chunk)
 
     return continue_with
@@ -457,7 +466,9 @@ def stream_engine_play(engine: StreamEngine, index: int, path: Path) -> IO[None]
             modify_reference(
                 engine.cell,
                 lambda cell: replace(
-                    cell, stream=stream_play(cell.stream, index, path, data)
+                    cell,
+                    stream=stream_play(cell.stream, index, path, data),
+                    progress_at=time.monotonic(),
                 ),
             )
         )
@@ -518,6 +529,16 @@ def stream_engine_close(engine: StreamEngine) -> IO[None]:
         ),
         lambda _: close_device(engine),
     )
+
+
+def stream_stalled(engine: StreamEngine, timeout_seconds: float) -> IO[bool]:
+    def queried() -> bool:
+        cell = io_run(read_reference(engine.cell))
+        if cell.stream.current_index is None:
+            return False
+        return time.monotonic() - cell.progress_at > timeout_seconds
+
+    return io(queried)
 
 
 @final
@@ -692,6 +713,22 @@ def engine_current_index(engine: Engine) -> IO[int | None]:
             return stream_engine_current_index(engine)
         case ProcessEngine():
             return process_engine_current_index(engine)
+
+
+def engine_stalled(engine: Engine, timeout_seconds: float) -> IO[bool]:
+    match engine:
+        case StreamEngine():
+            return stream_stalled(engine, timeout_seconds)
+        case ProcessEngine():
+            return io_pure(False)
+
+
+def engine_reset(engine: Engine) -> IO[None]:
+    match engine:
+        case StreamEngine():
+            return close_device(engine)
+        case ProcessEngine():
+            return process_engine_stop_stream(engine)
 
 
 def engine_close(engine: Engine) -> IO[None]:

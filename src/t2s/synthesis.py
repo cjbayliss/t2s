@@ -4,7 +4,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import final
+from typing import Final, final
 
 from t2s.effects import sleep
 from t2s.errors import (
@@ -26,6 +26,15 @@ from t2s.monads import (
 )
 from t2s.phonon import PhononPlan, phonon_render
 from t2s.pure import CacheFile, evictions, prefetch_window
+
+say_render_attempts: Final = 3
+say_retry_backoff_seconds: Final = 0.25
+say_timeout_base_seconds: Final = 10.0
+say_timeout_seconds_per_character: Final = 0.05
+
+
+def say_timeout_seconds(paragraph: str) -> float:
+    return say_timeout_base_seconds + say_timeout_seconds_per_character * len(paragraph)
 
 
 def prune_cache(cache_directory: Path, limit_megabytes: float) -> IO[None]:
@@ -206,23 +215,50 @@ def run_say(
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
     )
-    stderr_bytes = b""
     stdin = process.stdin
     if stdin is not None:
         with contextlib.suppress(BrokenPipeError, OSError):
             stdin.write(paragraph.encode("utf-8"))
             stdin.close()
+    exit_code: int
+    try:
+        exit_code = process.wait(timeout=say_timeout_seconds(paragraph))
+    except subprocess.TimeoutExpired:
+        process.kill()
+        exit_code = process.wait()
+    stderr_bytes = b""
     stderr = process.stderr
     if stderr is not None:
         with contextlib.suppress(OSError):
             stderr_bytes = stderr.read() or b""
-    exit_code = process.wait()
     if exit_code == 0 and partial_file_path.exists():
         return None
     return SaySynthesisError(
         exit_code=exit_code,
         standard_error=stderr_bytes.decode("utf-8", "replace"),
     )
+
+
+def say_error_is_transient(error: SynthesisError) -> bool:
+    match error:
+        case SaySynthesisError(exit_code=exit_code):
+            return exit_code < 0
+        case _:
+            return False
+
+
+def render_say(
+    command: Sequence[str], paragraph: str, partial_file_path: Path
+) -> SynthesisError | None:
+    error: SynthesisError | None = None
+    for attempt in range(say_render_attempts):
+        if attempt > 0:
+            io_run(sleep(say_retry_backoff_seconds * attempt))
+        partial_file_path.unlink(missing_ok=True)
+        error = run_say(command, paragraph, partial_file_path)
+        if error is None or not say_error_is_transient(error):
+            return error
+    return error
 
 
 def run_phonon(
@@ -242,7 +278,7 @@ def render(worker: SynthesisWorker, index: int) -> IO[None]:
         error: SynthesisError | None
         match worker.synthesis_plan:
             case SayPlan(command=command):
-                error = run_say(command, worker.paragraphs[index], partial_file_path)
+                error = render_say(command, worker.paragraphs[index], partial_file_path)
             case PhononPlan() as plan:
                 error = run_phonon(plan, worker.paragraphs[index], partial_file_path)
         if error is None:
