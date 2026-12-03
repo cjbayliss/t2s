@@ -573,5 +573,12 @@ def resolve_play_binary(explicit: str | None, environment: Mapping[str, str]) ->
     return explicit or environment.get("T2S_PLAY_BIN") or "afplay"
 
 
-def resolve_cache_directory(explicit: str | None, home: Path) -> Path:
-    return Path(explicit) if explicit else home / "Library" / "Caches" / "t2s"
+def resolve_cache_directory(
+    explicit: str | None, environment: Mapping[str, str], home: Path
+) -> Path:
+    if explicit:
+        return Path(explicit)
+    xdg_cache_home = environment.get("XDG_CACHE_HOME")
+    if xdg_cache_home and Path(xdg_cache_home).is_absolute():
+        return Path(xdg_cache_home) / "t2s"
+    return home / ".cache" / "t2s"

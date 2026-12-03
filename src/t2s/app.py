@@ -241,7 +241,7 @@ def build_app(
             cache_key(key_material, paragraph) for paragraph in paragraphs
         )
         cache_directory = resolve_cache_directory(
-            arguments.cache_directory, Path.home()
+            arguments.cache_directory, os.environ, Path.home()
         )
         cache_directory.mkdir(parents=True, exist_ok=True)
         io_run(prune_cache(cache_directory, arguments.cache_limit_megabytes))

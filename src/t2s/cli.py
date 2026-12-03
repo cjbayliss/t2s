@@ -101,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="cache_directory",
         default=None,
         metavar="PATH",
-        help="audio cache directory (default: ~/Library/Caches/t2s)",
+        help="audio cache directory (default: $XDG_CACHE_HOME/t2s or ~/.cache/t2s)",
     )
     parser.add_argument(
         "--cache-limit-mb",

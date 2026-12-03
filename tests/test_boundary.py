@@ -107,9 +107,18 @@ def test_resolve_play_binary_precedence() -> None:
 
 
 def test_resolve_cache_directory_precedence() -> None:
-    assert resolve_cache_directory("/c", Path.home()) == Path("/c")
-    assert resolve_cache_directory(None, Path("/Users/me")) == Path(
-        "/Users/me/Library/Caches/t2s"
+    assert resolve_cache_directory("/c", {}, Path.home()) == Path("/c")
+    assert resolve_cache_directory(
+        None, {"XDG_CACHE_HOME": "/xdg"}, Path("/Users/me")
+    ) == Path("/xdg/t2s")
+    assert resolve_cache_directory(None, {}, Path("/Users/me")) == Path(
+        "/Users/me/.cache/t2s"
+    )
+
+
+def test_resolve_cache_directory_ignores_relative_xdg_cache_home() -> None:
+    assert resolve_cache_directory(None, {"XDG_CACHE_HOME": "rel"}, Path("/u")) == Path(
+        "/u/.cache/t2s"
     )
 
 
