@@ -59,10 +59,10 @@ from t2s.pure import (
     TryPlay,
     Warn,
     apply_play_outcome,
+    baked_gap_milliseconds,
     cache_key,
     decode_chunk,
     engine_choice,
-    gap_supported,
     handle_engine_event,
     handle_key,
     resolve_backend_binary,
@@ -166,8 +166,8 @@ def open_key_source() -> IO[KeySource | None]:
     return io(opened)
 
 
-def engine_warnings(choice: EngineChoice, gap_milliseconds: int) -> tuple[str, ...]:
-    fallback = (
+def engine_warnings(choice: EngineChoice) -> tuple[str, ...]:
+    return (
         (
             "t2s: miniaudio is not installed - falling back to afplay "
             "(pip install miniaudio for gapless playback)",
@@ -175,12 +175,6 @@ def engine_warnings(choice: EngineChoice, gap_milliseconds: int) -> tuple[str, .
         if choice == "afplay-fallback"
         else ()
     )
-    gap = (
-        ("t2s: --gap is only supported by the miniaudio engine - ignoring",)
-        if gap_milliseconds > 0 and not gap_supported(choice)
-        else ()
-    )
-    return (*fallback, *gap)
 
 
 def synthesis_startup(
@@ -236,7 +230,16 @@ def build_app(
             case Failure(error):
                 return Failure(error)
             case Success(started):
-                synthesis_plan, key_material = started
+                synthesis_plan, backend_key_material = started
+        choice = engine_choice(arguments.player, audio is not None)
+        gap_milliseconds = baked_gap_milliseconds(
+            arguments.gap_milliseconds, arguments.speed, choice
+        )
+        key_material = (
+            (*backend_key_material, f"gap={gap_milliseconds}")
+            if gap_milliseconds > 0
+            else backend_key_material
+        )
         cache_keys = tuple(
             cache_key(key_material, paragraph) for paragraph in paragraphs
         )
@@ -252,6 +255,7 @@ def build_app(
                 cache_directory,
                 synthesis_plan,
                 ahead=arguments.ahead,
+                gap_milliseconds=gap_milliseconds,
             )
         )
         play_command = (
@@ -307,7 +311,7 @@ def choose_app(
             lambda pending_effect, warning: io_bind(
                 pending_effect, lambda _: print_error(warning)
             ),
-            engine_warnings(choice, arguments.gap_milliseconds),
+            engine_warnings(choice),
             warned,
         )
         return io_bind(warned, lambda _: build_app(arguments, paragraphs, audio))

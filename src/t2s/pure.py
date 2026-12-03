@@ -10,6 +10,7 @@ from typing import Literal, final
 
 from t2s.errors import (
     AudioLoadError,
+    GapSilenceError,
     PhononSynthesisError,
     PlaybackError,
     PlayerExitError,
@@ -532,6 +533,8 @@ def synthesis_failure_message(error: SynthesisError) -> str:
             return collapsed_detail(standard_error)
         case PhononSynthesisError(detail=detail):
             return collapsed_detail(detail)
+        case GapSilenceError(detail=detail):
+            return collapsed_detail(detail)
         case SynthesisShutdown():
             return "shutting down"
 
@@ -566,8 +569,16 @@ def engine_choice(player: str, have_miniaudio: bool) -> EngineChoice:
             return "afplay-fallback"
 
 
-def gap_supported(choice: EngineChoice) -> bool:
-    return choice in ("miniaudio", "test")
+def bakes_gap_silence(choice: EngineChoice) -> bool:
+    return choice in ("afplay", "ffplay", "afplay-fallback")
+
+
+def baked_gap_milliseconds(
+    gap_milliseconds: int, speed: float, choice: EngineChoice
+) -> int:
+    if not bakes_gap_silence(choice) or gap_milliseconds <= 0:
+        return 0
+    return round(gap_milliseconds / speed)
 
 
 def resolve_backend_binary(

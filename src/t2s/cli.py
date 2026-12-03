@@ -133,7 +133,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         metavar="MS",
         help="silence between paragraphs in milliseconds (default: 0; "
-        "miniaudio engine only)",
+        "the miniaudio engine inserts it into the audio stream, "
+        "process players get it baked into the synthesized audio)",
     )
     parser.add_argument(
         "--player",

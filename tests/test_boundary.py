@@ -6,8 +6,8 @@ from t2s.app import Arguments, arguments_from_namespace
 from t2s.cli import build_parser, prepare_app
 from t2s.monads import Failure, io_run
 from t2s.pure import (
+    baked_gap_milliseconds,
     engine_choice,
-    gap_supported,
     resolve_backend_binary,
     resolve_cache_directory,
     resolve_play_binary,
@@ -139,13 +139,14 @@ def test_engine_choice_matrix() -> None:
     assert engine_choice("auto", False) == "afplay-fallback"
 
 
-def test_gap_support_follows_engine_choice() -> None:
-    assert gap_supported("miniaudio")
-    assert gap_supported("test")
-    assert not gap_supported("afplay")
-    assert not gap_supported("ffplay")
-    assert not gap_supported("afplay-fallback")
-    assert not gap_supported("missing-miniaudio")
+def test_baked_gap_milliseconds_follows_engine_and_speed() -> None:
+    assert baked_gap_milliseconds(300, 1.0, "ffplay") == 300
+    assert baked_gap_milliseconds(300, 1.5, "afplay") == 200
+    assert baked_gap_milliseconds(300, 1.75, "afplay-fallback") == 171
+    assert baked_gap_milliseconds(300, 1.0, "miniaudio") == 0
+    assert baked_gap_milliseconds(300, 1.0, "test") == 0
+    assert baked_gap_milliseconds(0, 1.0, "ffplay") == 0
+    assert baked_gap_milliseconds(-5, 1.0, "ffplay") == 0
 
 
 def test_say_command_translates_options_and_appends_wave_output() -> None:

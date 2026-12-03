@@ -476,13 +476,12 @@ def test_device_open_failure_is_translated(tmp_path: Path) -> None:
         io_run(ensure_device(engine, path))
 
 
-def test_gap_warning_fires_only_for_afplay() -> None:
-    assert "--gap" in "\n".join(engine_warnings("afplay", 150))
-    assert engine_warnings("afplay", 0) == ()
-    assert engine_warnings("test", 150) == ()
-    assert engine_warnings("miniaudio", 150) == ()
-    assert "--gap" in "\n".join(engine_warnings("ffplay", 150))
-    assert "--gap" in "\n".join(engine_warnings("afplay-fallback", 150))
+def test_fallback_warning_fires_only_for_afplay_fallback() -> None:
+    assert engine_warnings("afplay-fallback") != ()
+    assert engine_warnings("afplay") == ()
+    assert engine_warnings("ffplay") == ()
+    assert engine_warnings("miniaudio") == ()
+    assert engine_warnings("test") == ()
 
 
 def make_delay_engine(delay: float, calls: list[Path]) -> StreamEngine:

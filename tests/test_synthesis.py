@@ -1,13 +1,14 @@
 import os
 import sys
 import time
+import wave
 from pathlib import Path
 
 import pytest
 from conftest import wait_until
 
 import t2s.synthesis as synthesis
-from t2s.errors import SaySynthesisError
+from t2s.errors import GapSilenceError, SaySynthesisError
 from t2s.monads import io_run
 from t2s.pure import cache_key, prefetch_window
 from t2s.synthesis import (
@@ -28,10 +29,14 @@ FAKE_SAY = Path(__file__).resolve().parent / "fake_say.py"
 
 
 def spawn_worker(
-    tmp_path: Path, paragraphs: list[str], ahead: int = 3
+    tmp_path: Path,
+    paragraphs: list[str],
+    ahead: int = 3,
+    gap_milliseconds: int = 0,
+    cache_name: str = "cache",
 ) -> tuple[SynthesisWorker, Path]:
     cache_keys = [cache_key(("LEI16@22050",), paragraph) for paragraph in paragraphs]
-    cache = tmp_path / "cache"
+    cache = tmp_path / cache_name
     cache.mkdir(parents=True, exist_ok=True)
     worker = io_run(
         make_worker(
@@ -40,6 +45,7 @@ def spawn_worker(
             cache,
             SayPlan(command=(sys.executable, str(FAKE_SAY))),
             ahead=ahead,
+            gap_milliseconds=gap_milliseconds,
         )
     )
     io_run(start_worker(worker))
@@ -50,6 +56,47 @@ def rendered_path(worker: SynthesisWorker, index: int) -> Path:
     rendered = io_run(ensure(worker, index))
     assert isinstance(rendered, Path)
     return rendered
+
+
+def wav_frames(path: Path) -> int:
+    with wave.open(str(path), "rb") as wav:
+        return wav.getnframes()
+
+
+def test_append_gap_silence_extends_the_audio(tmp_path: Path) -> None:
+    path = tmp_path / "a.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\x01\x02" * 800)
+    assert synthesis.append_gap_silence(path, 300) is None
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnframes() == 800 + 2400
+        assert wav.readframes(800) == b"\x01\x02" * 800
+        assert wav.readframes(2400) == b"\x00\x00" * 2400
+
+
+def test_append_gap_silence_reports_unreadable_audio(tmp_path: Path) -> None:
+    error = synthesis.append_gap_silence(tmp_path / "missing.wav", 300)
+    assert isinstance(error, GapSilenceError)
+
+
+def test_worker_bakes_gap_silence_into_rendered_audio(tmp_path: Path) -> None:
+    paragraphs = ["only paragraph"]
+    plain_worker, _ = spawn_worker(tmp_path, paragraphs, cache_name="plain")
+    gapped_worker, _ = spawn_worker(
+        tmp_path, paragraphs, gap_milliseconds=300, cache_name="gapped"
+    )
+    try:
+        io_run(set_cursor(plain_worker, 0))
+        io_run(set_cursor(gapped_worker, 0))
+        plain_frames = wav_frames(rendered_path(plain_worker, 0))
+        gapped_frames = wav_frames(rendered_path(gapped_worker, 0))
+        assert gapped_frames == plain_frames + 2400
+    finally:
+        io_run(stop_worker(plain_worker))
+        io_run(stop_worker(gapped_worker))
 
 
 def test_prefetch_window_spans_cursor_through_cursor_plus_ahead() -> None:

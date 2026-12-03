@@ -1,6 +1,7 @@
 import contextlib
 import subprocess
 import threading
+import wave
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Final, final
 
 from t2s.effects import sleep
 from t2s.errors import (
+    GapSilenceError,
     PhononSynthesisError,
     SaySynthesisError,
     SynthesisError,
@@ -85,6 +87,7 @@ class SynthesisWorker:
     cache_directory: Path
     synthesis_plan: SynthesisPlan
     ahead: int
+    gap_milliseconds: int
     state: Reference[WorkerState]
 
 
@@ -94,6 +97,7 @@ def make_worker(
     cache_directory: Path,
     synthesis_plan: SynthesisPlan,
     ahead: int = 3,
+    gap_milliseconds: int = 0,
 ) -> IO[SynthesisWorker]:
     return io_bind(
         make_reference(WorkerState(cursor=0, failed={}, stop_requested=False)),
@@ -104,6 +108,7 @@ def make_worker(
                 cache_directory=cache_directory,
                 synthesis_plan=synthesis_plan,
                 ahead=max(0, ahead),
+                gap_milliseconds=max(0, gap_milliseconds),
                 state=state,
             )
         ),
@@ -271,6 +276,29 @@ def run_phonon(
     return None
 
 
+def silence_frames(path: Path, gap_milliseconds: int) -> bytes:
+    with wave.open(str(path), "rb") as wav:
+        samples_per_frame = wav.getsampwidth() * wav.getnchannels()
+        frame_count = int(round(gap_milliseconds * wav.getframerate() / 1000))
+    return bytes(frame_count * samples_per_frame)
+
+
+def append_gap_silence(path: Path, gap_milliseconds: int) -> SynthesisError | None:
+    if gap_milliseconds <= 0:
+        return None
+    try:
+        silence = silence_frames(path, gap_milliseconds)
+        with wave.open(str(path), "rb") as source:
+            parameters = source.getparams()
+            frames = source.readframes(source.getnframes())
+        with wave.open(str(path), "wb") as target:
+            target.setparams(parameters)
+            target.writeframes(frames + silence)
+    except (OSError, wave.Error) as exception:
+        return GapSilenceError(detail=str(exception))
+    return None
+
+
 def render(worker: SynthesisWorker, index: int) -> IO[None]:
     def rendered() -> None:
         path = path_for(worker, index)
@@ -281,6 +309,8 @@ def render(worker: SynthesisWorker, index: int) -> IO[None]:
                 error = render_say(command, worker.paragraphs[index], partial_file_path)
             case PhononPlan() as plan:
                 error = run_phonon(plan, worker.paragraphs[index], partial_file_path)
+        if error is None:
+            error = append_gap_silence(partial_file_path, worker.gap_milliseconds)
         if error is None:
             partial_file_path.replace(path)
         else:

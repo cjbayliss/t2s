@@ -50,7 +50,15 @@ class SynthesisShutdown:
     pass
 
 
-type SynthesisError = SaySynthesisError | PhononSynthesisError | SynthesisShutdown
+@final
+@dataclass(frozen=True, slots=True)
+class GapSilenceError(Exception):
+    detail: str
+
+
+type SynthesisError = (
+    SaySynthesisError | PhononSynthesisError | SynthesisShutdown | GapSilenceError
+)
 
 
 @final
