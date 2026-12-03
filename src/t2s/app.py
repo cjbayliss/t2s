@@ -254,7 +254,9 @@ def build_app(
                 ahead=arguments.ahead,
             )
         )
-        play_command = (resolve_play_binary(arguments.play_binary, environment),)
+        play_command = (
+            resolve_play_binary(arguments.play_binary, environment, arguments.player),
+        )
         engine = io_run(
             make_engine(
                 arguments.player,

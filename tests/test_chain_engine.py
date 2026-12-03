@@ -14,6 +14,7 @@ from t2s.app import App, engine_warnings, restart_if_stalled
 from t2s.engines import (
     AudioLibrary,
     MiniaudioModule,
+    ProcessEngine,
     StreamEngine,
     engine_close,
     engine_current_index,
@@ -480,6 +481,7 @@ def test_gap_warning_fires_only_for_afplay() -> None:
     assert engine_warnings("afplay", 0) == ()
     assert engine_warnings("test", 150) == ()
     assert engine_warnings("miniaudio", 150) == ()
+    assert "--gap" in "\n".join(engine_warnings("ffplay", 150))
     assert "--gap" in "\n".join(engine_warnings("afplay-fallback", 150))
 
 
@@ -559,6 +561,24 @@ def test_production_engine_primes_async() -> None:
     )
     assert isinstance(engine, StreamEngine)
     assert engine.prime_async
+
+
+def test_ffplay_engine_runs_process_with_ffplay_arguments() -> None:
+    engine = io_run(make_engine("ffplay", ("/opt/ffplay",), speed=1.5))
+    assert isinstance(engine, ProcessEngine)
+    assert engine.command == (
+        "/opt/ffplay",
+        "-nodisp",
+        "-autoexit",
+        "-af",
+        "atempo=1.5",
+    )
+
+
+def test_ffplay_engine_omits_speed_filter_at_normal_speed() -> None:
+    engine = io_run(make_engine("ffplay", ("/opt/ffplay",)))
+    assert isinstance(engine, ProcessEngine)
+    assert engine.command == ("/opt/ffplay", "-nodisp", "-autoexit")
 
 
 def test_gap_inserts_silence_between_paragraphs(tmp_path: Path) -> None:

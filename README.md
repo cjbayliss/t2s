@@ -29,6 +29,9 @@ uv tool install git+https://github.com/cjbayliss/t2s --with ptts
 - [`uv`](https://docs.astral.sh/uv/) for installation and development
 - The `miniaudio` Python package for gapless playback (installed
   automatically; without it, t2s falls back to `afplay`)
+- Optional: `ffplay` from FFmpeg on `PATH` for `--player ffplay`
+  (cross-platform external-process playback; `--play-bin` can point at
+  any player binary)
 - Optional: the `ptts` Python package for the optional Phonon backend
   (installed with the `phonon` extra; it ships prebuilt wheels for
   supported platforms and needs no PyTorch)

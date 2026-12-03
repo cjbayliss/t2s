@@ -557,12 +557,19 @@ class ProcessEngine:
     state: Reference[ProcessState]
 
 
+def process_player_arguments(player: str, speed: float) -> tuple[str, ...]:
+    match player:
+        case "ffplay":
+            fixed = ("-nodisp", "-autoexit")
+            return (*fixed, "-af", f"atempo={speed:g}") if speed != 1.0 else fixed
+        case _:
+            return ("-r", f"{speed:g}") if speed != 1.0 else ()
+
+
 def make_process_engine(
-    play_command: Sequence[str], speed: float = 1.0
+    play_command: Sequence[str], speed: float = 1.0, player: str = "afplay"
 ) -> IO[ProcessEngine]:
-    command = (
-        (*play_command, "-r", f"{speed:g}") if speed != 1.0 else tuple(play_command)
-    )
+    command = (*play_command, *process_player_arguments(player, speed))
     return io_bind(
         make_reference(
             ProcessState(process=None, current_index=None, suppress_report=True)
@@ -760,6 +767,10 @@ def make_engine(
                 )
             case "test":
                 return io_run(make_test_engine(gap_milliseconds, environment))
+            case "ffplay":
+                return io_run(
+                    make_process_engine(play_command, speed=speed, player="ffplay")
+                )
             case _:
                 return io_run(make_process_engine(play_command, speed=speed))
 

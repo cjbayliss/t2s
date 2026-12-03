@@ -87,6 +87,12 @@ def test_afplay_fallback_smoke(fakes: Fakes, tmp_path: Path) -> None:
     assert fakes.played_texts() == PARAGRAPHS
 
 
+def test_ffplay_smoke(fakes: Fakes, tmp_path: Path) -> None:
+    result, _ = run_doc(fakes, tmp_path, DOC, "--player", "ffplay")
+    assert result.returncode == 0, result.stderr
+    assert fakes.played_texts() == PARAGRAPHS
+
+
 def test_stdin_pipeline(fakes: Fakes, tmp_path: Path) -> None:
     environment, play_log = engine_log_environment(tmp_path)
     cache = tmp_path / "cache"

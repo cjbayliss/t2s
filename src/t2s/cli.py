@@ -124,7 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="play_binary",
         default=None,
         metavar="PATH",
-        help="audio player binary (default: afplay, or $T2S_PLAY_BIN)",
+        help="audio player binary (default: afplay, or ffplay with "
+        "--player ffplay, or $T2S_PLAY_BIN)",
     )
     parser.add_argument(
         "--gap",
@@ -137,9 +138,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--player",
         default="auto",
-        choices=["auto", "miniaudio", "afplay", "test"],
+        choices=["auto", "miniaudio", "afplay", "ffplay", "test"],
         help="playback engine: miniaudio (gapless in-process "
-        "streaming), afplay (external process fallback), "
+        "streaming), afplay (external process fallback), ffplay "
+        "(cross-platform external process, needs ffmpeg's ffplay), "
         "test (headless, for t2s's own tests), or auto "
         "(default: miniaudio, falls back to afplay)",
     )
@@ -151,7 +153,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="playback speed multiplier (default: 1.0; range 0.5-3.0). "
         "The miniaudio engine time-stretches the audio and keeps the "
         "pitch; the afplay engine passes -r to the player, which raises "
-        "the pitch",
+        "the pitch; the ffplay engine applies the atempo filter, which "
+        "keeps the pitch",
     )
     parser.add_argument("--version", action="version", version=metadata.version("t2s"))
     return parser

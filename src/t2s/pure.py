@@ -541,7 +541,12 @@ def prefetch_window(cursor: int, ahead: int, count: int) -> tuple[int, ...]:
 
 
 type EngineChoice = Literal[
-    "miniaudio", "test", "afplay", "afplay-fallback", "missing-miniaudio"
+    "miniaudio",
+    "test",
+    "afplay",
+    "ffplay",
+    "afplay-fallback",
+    "missing-miniaudio",
 ]
 
 
@@ -549,6 +554,8 @@ def engine_choice(player: str, have_miniaudio: bool) -> EngineChoice:
     match player, have_miniaudio:
         case "afplay", _:
             return "afplay"
+        case "ffplay", _:
+            return "ffplay"
         case "test", _:
             return "test"
         case _, True:
@@ -569,8 +576,14 @@ def resolve_backend_binary(
     return explicit or environment.get("T2S_BACKEND_BIN") or backend
 
 
-def resolve_play_binary(explicit: str | None, environment: Mapping[str, str]) -> str:
-    return explicit or environment.get("T2S_PLAY_BIN") or "afplay"
+def default_play_binary(player: str) -> str:
+    return "ffplay" if player == "ffplay" else "afplay"
+
+
+def resolve_play_binary(
+    explicit: str | None, environment: Mapping[str, str], player: str
+) -> str:
+    return explicit or environment.get("T2S_PLAY_BIN") or default_play_binary(player)
 
 
 def resolve_cache_directory(

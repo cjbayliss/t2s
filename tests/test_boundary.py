@@ -99,11 +99,16 @@ def test_resolve_backend_binary_precedence() -> None:
 
 def test_resolve_play_binary_precedence() -> None:
     assert (
-        resolve_play_binary("/explicit", {"T2S_PLAY_BIN": "/environment"})
+        resolve_play_binary("/explicit", {"T2S_PLAY_BIN": "/environment"}, "afplay")
         == "/explicit"
     )
-    assert resolve_play_binary(None, {"T2S_PLAY_BIN": "/environment"}) == "/environment"
-    assert resolve_play_binary(None, {}) == "afplay"
+    assert (
+        resolve_play_binary(None, {"T2S_PLAY_BIN": "/environment"}, "afplay")
+        == "/environment"
+    )
+    assert resolve_play_binary(None, {}, "afplay") == "afplay"
+    assert resolve_play_binary(None, {}, "auto") == "afplay"
+    assert resolve_play_binary(None, {}, "ffplay") == "ffplay"
 
 
 def test_resolve_cache_directory_precedence() -> None:
@@ -125,6 +130,8 @@ def test_resolve_cache_directory_ignores_relative_xdg_cache_home() -> None:
 def test_engine_choice_matrix() -> None:
     assert engine_choice("afplay", True) == "afplay"
     assert engine_choice("afplay", False) == "afplay"
+    assert engine_choice("ffplay", True) == "ffplay"
+    assert engine_choice("ffplay", False) == "ffplay"
     assert engine_choice("test", False) == "test"
     assert engine_choice("miniaudio", True) == "miniaudio"
     assert engine_choice("miniaudio", False) == "missing-miniaudio"
@@ -136,6 +143,7 @@ def test_gap_support_follows_engine_choice() -> None:
     assert gap_supported("miniaudio")
     assert gap_supported("test")
     assert not gap_supported("afplay")
+    assert not gap_supported("ffplay")
     assert not gap_supported("afplay-fallback")
     assert not gap_supported("missing-miniaudio")
 
