@@ -412,6 +412,117 @@ def test_phonon_unknown_option_exits_before_playback(
     assert not play_log.exists()
 
 
+def run_kokoro_doc(
+    fakes: Fakes,
+    tmp_path: Path,
+    text: str,
+    *extra: str,
+    environment_extra: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    doc = tmp_path / "doc.txt"
+    doc.write_text(text)
+    cache = tmp_path / "cache"
+    kokoro_data = tmp_path / "xdg" / "t2s" / "kokoro"
+    kokoro_data.mkdir(parents=True)
+    (kokoro_data / "kokoro-v1.0.onnx").write_bytes(b"model")
+    (kokoro_data / "voices-v1.0.bin").write_bytes(b"voices")
+    environment = {"XDG_DATA_HOME": str(tmp_path / "xdg")}
+    if environment_extra:
+        environment.update(environment_extra)
+    arguments = [
+        str(doc),
+        "--cache-dir",
+        str(cache),
+        "-B",
+        "kokoro",
+        "--backend-bin",
+        fakes.kokoro_binary,
+        *extra,
+    ]
+    result = run_t2s(arguments, fakes, environment_extra=environment)
+    return result, cache, kokoro_data
+
+
+def test_kokoro_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> None:
+    environment, play_log = engine_log_environment(tmp_path)
+    result, _, kokoro_data = run_kokoro_doc(
+        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+    )
+    assert result.returncode == 0, result.stderr
+    for marker in ("1/3", "2/3", "3/3"):
+        assert marker in result.stdout
+    assert "done" in result.stdout
+    assert result.stderr == ""
+    assert fakes.kokoro_played_texts(play_log) == PARAGRAPHS
+    invocations = fakes.kokoro_invocation_lines()
+    assert len(invocations) == 3
+    model_flag = f"--model\t{kokoro_data / 'kokoro-v1.0.onnx'}"
+    voices_flag = f"--voices\t{kokoro_data / 'voices-v1.0.bin'}"
+    for line in invocations:
+        fields = line.split("\t")
+        assert fields[0] == "-"
+        assert fields[1].endswith(".part.wav")
+        assert model_flag in line
+        assert voices_flag in line
+        assert "--lang\ten-us" in line
+        assert "--speed\t1.0" in line
+        assert "--voice\t" not in line
+
+
+def test_kokoro_forwards_voice_and_speed_options(fakes: Fakes, tmp_path: Path) -> None:
+    environment, play_log = engine_log_environment(tmp_path)
+    result, _, _ = run_kokoro_doc(
+        fakes,
+        tmp_path,
+        DOC,
+        "--player",
+        "test",
+        "-O",
+        "voice=bf_emma,af_sarah",
+        "-O",
+        "speed=1.2",
+        environment_extra=environment,
+    )
+    assert result.returncode == 0, result.stderr
+    invocations = fakes.kokoro_invocation_lines()
+    assert len(invocations) == 3
+    for line in invocations:
+        assert "--voice\tbf_emma,af_sarah" in line
+        assert "--speed\t1.2" in line
+    assert fakes.kokoro_played_texts(play_log) == PARAGRAPHS
+
+
+def test_kokoro_failure_skips_paragraph(fakes: Fakes, tmp_path: Path) -> None:
+    environment, play_log = engine_log_environment(tmp_path)
+    environment = dict(environment, FAKE_KOKORO_FAIL_TEXT="CRASHER")
+    result, _, _ = run_kokoro_doc(
+        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+    )
+    assert result.returncode == 1, result.stderr
+    assert "voices file unreadable" in result.stderr
+    assert "done (with errors)" in result.stdout
+    assert fakes.kokoro_played_texts(play_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
+
+
+def test_kokoro_unknown_option_exits_before_playback(
+    fakes: Fakes, tmp_path: Path
+) -> None:
+    environment, play_log = engine_log_environment(tmp_path)
+    result, _, _ = run_kokoro_doc(
+        fakes,
+        tmp_path,
+        DOC,
+        "-O",
+        "nonsense=1",
+        "--player",
+        "test",
+        environment_extra=environment,
+    )
+    assert result.returncode == 2
+    assert "unknown kokoro option 'nonsense'" in result.stderr
+    assert not play_log.exists()
+
+
 def test_backend_bin_is_rejected_for_phonon(fakes: Fakes, tmp_path: Path) -> None:
     doc = tmp_path / "doc.txt"
     doc.write_text(DOC)

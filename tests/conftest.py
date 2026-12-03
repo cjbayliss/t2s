@@ -16,6 +16,7 @@ os.environ.setdefault("COVERAGE_PROCESS_START", str(REPO / "pyproject.toml"))
 FAKE_SAY_SRC = Path(__file__).resolve().parent / "fake_say.py"
 FAKE_PLAY_SRC = Path(__file__).resolve().parent / "fake_play.py"
 FAKE_PTTS_SRC = Path(__file__).resolve().parent / "fake_ptts.py"
+FAKE_KOKORO_SRC = Path(__file__).resolve().parent / "fake_kokoro.py"
 
 
 def wait_until(
@@ -36,9 +37,20 @@ class Fakes:
     play_binary: str
     play_log: Path
     say_log: Path
+    kokoro_binary: str
+    kokoro_log: Path
+    kokoro_args_log: Path
 
     def played_texts(self) -> list[str]:
         return texts_played(self.say_log, self.play_log)
+
+    def kokoro_played_texts(self, play_log: Path) -> list[str]:
+        return texts_played(self.kokoro_log, play_log)
+
+    def kokoro_invocation_lines(self) -> tuple[str, ...]:
+        if not self.kokoro_args_log.exists():
+            return ()
+        return tuple(self.kokoro_args_log.read_text(encoding="utf-8").splitlines())
 
 
 def texts_played(say_log: Path, play_log: Path) -> list[str]:
@@ -83,9 +95,28 @@ def fakes(tmp_path: Path) -> Fakes:
         pytest.skip("fake binaries require a POSIX shell")
     play_log = tmp_path / "play.log"
     say_log = tmp_path / "say.log"
+    kokoro_log = tmp_path / "kokoro.log"
+    kokoro_args_log = tmp_path / "kokoro-args.log"
     say = _wrapper(tmp_path, "fake_say", FAKE_SAY_SRC, {"FAKE_SAY_LOG": say_log})
     play = _wrapper(tmp_path, "fake_play", FAKE_PLAY_SRC, {"FAKE_PLAY_LOG": play_log})
-    return Fakes(say_binary=say, play_binary=play, play_log=play_log, say_log=say_log)
+    kokoro = _wrapper(
+        tmp_path,
+        "fake_kokoro",
+        FAKE_KOKORO_SRC,
+        {
+            "FAKE_KOKORO_LOG": kokoro_log,
+            "FAKE_KOKORO_ARGS_LOG": kokoro_args_log,
+        },
+    )
+    return Fakes(
+        say_binary=say,
+        play_binary=play,
+        play_log=play_log,
+        say_log=say_log,
+        kokoro_binary=kokoro,
+        kokoro_log=kokoro_log,
+        kokoro_args_log=kokoro_args_log,
+    )
 
 
 @final

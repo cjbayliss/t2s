@@ -28,6 +28,12 @@ from t2s.engines import (
     make_engine,
 )
 from t2s.errors import StartupError, SynthesisError
+from t2s.kokoro import (
+    ensure_kokoro_files,
+    kokoro_command,
+    parse_kokoro_settings,
+    resolve_kokoro_data_directory,
+)
 from t2s.monads import (
     IO,
     Failure,
@@ -73,6 +79,7 @@ from t2s.pure import (
     wrap_offsets,
 )
 from t2s.synthesis import (
+    KokoroPlan,
     SayPlan,
     SynthesisFailed,
     SynthesisPlan,
@@ -212,6 +219,36 @@ def synthesis_startup(
                             arguments.backend_options,
                         )
                     )
+        case "kokoro":
+            backend_binary = resolve_backend_binary(
+                arguments.backend, arguments.backend_binary, environment
+            )
+            match parse_kokoro_settings(arguments.backend_options):
+                case Failure(error):
+                    return Failure(error)
+                case Success(kokoro_settings):
+                    data_directory = resolve_kokoro_data_directory(
+                        environment, Path.home()
+                    )
+                    match io_run(ensure_kokoro_files(kokoro_settings, data_directory)):
+                        case Failure(error):
+                            return Failure(error)
+                        case Success(files):
+                            kokoro_plan = KokoroPlan(
+                                command=kokoro_command(
+                                    backend_binary, kokoro_settings, files
+                                )
+                            )
+                            return Success(
+                                (
+                                    kokoro_plan,
+                                    (
+                                        *arguments.backend_options,
+                                        str(files.model),
+                                        str(files.voices),
+                                    ),
+                                )
+                            )
         case _:
             return Failure(
                 StartupError(

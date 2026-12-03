@@ -6,7 +6,9 @@ Read documents aloud on macOS, one paragraph at a time - gapless
 in-process playback, pausable and skippable from the keyboard, with a
 72-column paragraph display that survives audio device changes. The
 default backend is the built-in `say(1)`; the Gradium Phonon neural
-models are available in-process as an optional backend.
+models are available in-process as an optional backend, and the Kokoro
+neural model is available through the `kokoro-tts` CLI as another
+optional backend.
 
 ## Installation
 
@@ -37,6 +39,8 @@ uv tool install git+https://github.com/cjbayliss/t2s --with ptts
   supported platforms and needs no PyTorch)
 - Optional: `ffmpeg` on `PATH` for Phonon's `-O sample_rate=...`
   upsampling
+- Optional: the `kokoro-tts` CLI for the optional Kokoro backend
+  (`uv tool install kokoro-tts`; Python 3.11-3.12)
 - Optional (if using the say backend): macOS
 
 ## Usage
@@ -73,6 +77,10 @@ t2s --split-long 1200 report.txt
 
 # Gradium Phonon backend with a catalog voice and slightly faster speech
 t2s -B phonon -O voice=Easton -O duration_delta=-0.1 document.txt
+
+# Kokoro backend with a blended voice (downloads the model and voices
+# file once to $XDG_DATA_HOME/t2s/kokoro on first use)
+t2s -B kokoro -O voice=bf_emma,af_sarah document.txt
 ```
 
 Each paragraph is synthesized ahead of playback into an audio cache and

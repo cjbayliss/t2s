@@ -69,15 +69,17 @@ def unwrap_optional(annotation: object) -> object:
     return annotation
 
 
-def unparsable_value(name: str, raw: str, expected: str) -> StartupError:
+def unparsable_value(
+    backend_name: str, name: str, raw: str, expected: str
+) -> StartupError:
     return StartupError(
-        message=f"t2s: phonon option '{name}' expects {expected}, got '{raw}'",
+        message=f"t2s: {backend_name} option '{name}' expects {expected}, got '{raw}'",
         exit_code=2,
     )
 
 
 def parse_field_value(
-    name: str, annotation: object, raw: str
+    backend_name: str, name: str, annotation: object, raw: str
 ) -> Result[str | float | int, StartupError]:
     unwrapped = unwrap_optional(annotation)
     if unwrapped is str:
@@ -86,15 +88,15 @@ def parse_field_value(
         try:
             return Success(float(raw))
         except ValueError:
-            return Failure(unparsable_value(name, raw, "a number"))
+            return Failure(unparsable_value(backend_name, name, raw, "a number"))
     if unwrapped is int:
         try:
             return Success(int(raw))
         except ValueError:
-            return Failure(unparsable_value(name, raw, "an integer"))
+            return Failure(unparsable_value(backend_name, name, raw, "an integer"))
     return Failure(
         StartupError(
-            message=f"t2s: phonon option '{name}' has an unsupported type",
+            message=f"t2s: {backend_name} option '{name}' has an unsupported type",
             exit_code=2,
         )
     )
@@ -130,7 +132,7 @@ def parse_phonon_settings(
                     )
                 )
             case _:
-                match parse_field_value(key, annotation, raw):
+                match parse_field_value("phonon", key, annotation, raw):
                     case Success(value):
                         overrides[key] = value
                     case Failure(error):

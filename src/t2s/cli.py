@@ -49,9 +49,11 @@ def build_parser() -> argparse.ArgumentParser:
         "-B",
         "--backend",
         default="say",
-        choices=["say", "phonon"],
-        help="synthesis backend: say (macOS say(1) subprocess, default) "
-        "or phonon (in-process Gradium Phonon via the ptts package)",
+        choices=["say", "phonon", "kokoro"],
+        help="synthesis backend: say (macOS say(1) subprocess, default), "
+        "phonon (in-process Gradium Phonon via the ptts package), or "
+        "kokoro (kokoro-tts subprocess; the ONNX model and voices file "
+        "are downloaded once to $XDG_DATA_HOME/t2s/kokoro)",
     )
     parser.add_argument(
         "-O",
@@ -65,7 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
         "and anything longer a long flag (-O rate=350 -> --rate=350); "
         "for phonon, keys are named settings: model, lang, quant, "
         "device, voice, voice_catalog, rewrites, temperature, seed, "
-        "cfg_coef, eos_threshold, duration_delta, sample_rate",
+        "cfg_coef, eos_threshold, duration_delta, sample_rate; "
+        "for kokoro, keys are named settings: voice, lang, speed, "
+        "model, voices (model and voices override the downloaded "
+        "files and skip the download)",
     )
     parser.add_argument(
         "--width",
@@ -116,7 +121,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="backend_binary",
         default=None,
         metavar="PATH",
-        help="backend binary to run (default: the backend's own binary, "
+        help="backend binary to run (default: the backend's own binary - "
+        "say for the say backend, kokoro-tts for the kokoro backend - "
         "or $T2S_BACKEND_BIN); useful for testing with a fake",
     )
     parser.add_argument(

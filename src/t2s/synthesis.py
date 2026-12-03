@@ -1,8 +1,10 @@
 import contextlib
+import os
+import signal
 import subprocess
 import threading
 import wave
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, final
@@ -10,6 +12,7 @@ from typing import Final, final
 from t2s.effects import sleep
 from t2s.errors import (
     GapSilenceError,
+    KokoroSynthesisError,
     PhononSynthesisError,
     SaySynthesisError,
     SynthesisError,
@@ -33,10 +36,18 @@ say_render_attempts: Final = 3
 say_retry_backoff_seconds: Final = 0.25
 say_timeout_base_seconds: Final = 10.0
 say_timeout_seconds_per_character: Final = 0.05
+kokoro_timeout_base_seconds: Final = 120.0
+kokoro_timeout_seconds_per_character: Final = 0.5
 
 
 def say_timeout_seconds(paragraph: str) -> float:
     return say_timeout_base_seconds + say_timeout_seconds_per_character * len(paragraph)
+
+
+def kokoro_timeout_seconds(paragraph: str) -> float:
+    return kokoro_timeout_base_seconds + kokoro_timeout_seconds_per_character * len(
+        paragraph
+    )
 
 
 def prune_cache(cache_directory: Path, limit_megabytes: float) -> IO[None]:
@@ -76,7 +87,13 @@ class SayPlan:
     command: tuple[str, ...]
 
 
-type SynthesisPlan = SayPlan | PhononPlan
+@final
+@dataclass(frozen=True, slots=True)
+class KokoroPlan:
+    command: tuple[str, ...]
+
+
+type SynthesisPlan = SayPlan | KokoroPlan | PhononPlan
 
 
 @final
@@ -211,57 +228,89 @@ def record_failure(
     )
 
 
+def run_synthesis(
+    arguments: Sequence[str],
+    paragraph: str,
+    partial_file_path: Path,
+    timeout_seconds: float,
+    make_error: Callable[[int, str], SynthesisError],
+) -> SynthesisError | None:
+    process = subprocess.Popen(
+        arguments,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    exit_code: int
+    try:
+        standard_output, standard_error = process.communicate(
+            paragraph.encode("utf-8"), timeout=timeout_seconds
+        )
+        exit_code = process.returncode
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        standard_output, standard_error = process.communicate()
+        exit_code = process.returncode
+    if exit_code == 0 and partial_file_path.exists():
+        return None
+    detail_bytes = standard_error if standard_error.strip() else standard_output
+    detail_lines = tuple(
+        line
+        for line in detail_bytes.decode("utf-8", "replace").splitlines()
+        if line.strip()
+    )
+    return make_error(exit_code, " | ".join(detail_lines[-5:]))
+
+
 def run_say(
     command: Sequence[str], paragraph: str, partial_file_path: Path
 ) -> SynthesisError | None:
-    process = subprocess.Popen(
+    return run_synthesis(
         (*command, "-o", str(partial_file_path)),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-    stdin = process.stdin
-    if stdin is not None:
-        with contextlib.suppress(BrokenPipeError, OSError):
-            stdin.write(paragraph.encode("utf-8"))
-            stdin.close()
-    exit_code: int
-    try:
-        exit_code = process.wait(timeout=say_timeout_seconds(paragraph))
-    except subprocess.TimeoutExpired:
-        process.kill()
-        exit_code = process.wait()
-    stderr_bytes = b""
-    stderr = process.stderr
-    if stderr is not None:
-        with contextlib.suppress(OSError):
-            stderr_bytes = stderr.read() or b""
-    if exit_code == 0 and partial_file_path.exists():
-        return None
-    return SaySynthesisError(
-        exit_code=exit_code,
-        standard_error=stderr_bytes.decode("utf-8", "replace"),
+        paragraph,
+        partial_file_path,
+        say_timeout_seconds(paragraph),
+        SaySynthesisError,
     )
 
 
-def say_error_is_transient(error: SynthesisError) -> bool:
+def run_kokoro(
+    command: Sequence[str], paragraph: str, partial_file_path: Path
+) -> SynthesisError | None:
+    return run_synthesis(
+        (*command[:2], str(partial_file_path), *command[2:]),
+        paragraph,
+        partial_file_path,
+        kokoro_timeout_seconds(paragraph),
+        KokoroSynthesisError,
+    )
+
+
+def synthesis_error_is_transient(error: SynthesisError) -> bool:
     match error:
-        case SaySynthesisError(exit_code=exit_code):
+        case (
+            SaySynthesisError(exit_code=exit_code)
+            | KokoroSynthesisError(exit_code=exit_code)
+        ):
             return exit_code < 0
         case _:
             return False
 
 
-def render_say(
-    command: Sequence[str], paragraph: str, partial_file_path: Path
+def render_process(
+    runner: Callable[[Sequence[str], str, Path], SynthesisError | None],
+    command: Sequence[str],
+    paragraph: str,
+    partial_file_path: Path,
 ) -> SynthesisError | None:
     error: SynthesisError | None = None
     for attempt in range(say_render_attempts):
         if attempt > 0:
             io_run(sleep(say_retry_backoff_seconds * attempt))
         partial_file_path.unlink(missing_ok=True)
-        error = run_say(command, paragraph, partial_file_path)
-        if error is None or not say_error_is_transient(error):
+        error = runner(command, paragraph, partial_file_path)
+        if error is None or not synthesis_error_is_transient(error):
             return error
     return error
 
@@ -306,7 +355,14 @@ def render(worker: SynthesisWorker, index: int) -> IO[None]:
         error: SynthesisError | None
         match worker.synthesis_plan:
             case SayPlan(command=command):
-                error = render_say(command, worker.paragraphs[index], partial_file_path)
+                error = render_process(
+                    run_say, command, worker.paragraphs[index], partial_file_path
+                )
+            case KokoroPlan(command=command):
+                partial_file_path = path.with_name(f"{path.stem}.part.wav")
+                error = render_process(
+                    run_kokoro, command, worker.paragraphs[index], partial_file_path
+                )
             case PhononPlan() as plan:
                 error = run_phonon(plan, worker.paragraphs[index], partial_file_path)
         if error is None:

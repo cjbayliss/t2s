@@ -94,6 +94,7 @@ def test_resolve_backend_binary_precedence() -> None:
         == "/environment"
     )
     assert resolve_backend_binary("say", None, {}) == "say"
+    assert resolve_backend_binary("kokoro", None, {}) == "kokoro-tts"
     assert resolve_backend_binary("espeak", None, {}) == "espeak"
 
 

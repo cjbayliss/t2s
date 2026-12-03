@@ -40,6 +40,13 @@ class SaySynthesisError:
 
 @final
 @dataclass(frozen=True, slots=True)
+class KokoroSynthesisError:
+    exit_code: int
+    standard_error: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class PhononSynthesisError(Exception):
     detail: str
 
@@ -57,7 +64,11 @@ class GapSilenceError(Exception):
 
 
 type SynthesisError = (
-    SaySynthesisError | PhononSynthesisError | SynthesisShutdown | GapSilenceError
+    SaySynthesisError
+    | KokoroSynthesisError
+    | PhononSynthesisError
+    | SynthesisShutdown
+    | GapSilenceError
 )
 
 

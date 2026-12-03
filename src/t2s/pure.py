@@ -6,11 +6,12 @@ from functools import reduce
 from itertools import accumulate, chain
 from operator import attrgetter
 from pathlib import Path
-from typing import Literal, final
+from typing import Final, Literal, final
 
 from t2s.errors import (
     AudioLoadError,
     GapSilenceError,
+    KokoroSynthesisError,
     PhononSynthesisError,
     PlaybackError,
     PlayerExitError,
@@ -35,6 +36,14 @@ def gap_bytes(gap_milliseconds: int, rate: int, channels: int) -> int:
 
 def normalize(text: str) -> str:
     return " ".join(text.split())
+
+
+spoken_ellipsis: Final = "ellipsis"
+ellipsis_only_pattern: Final = re.compile(r"(?:\.{2,}|…|\s)+")
+
+
+def spoken_paragraph_text(paragraph: str) -> str:
+    return spoken_ellipsis if ellipsis_only_pattern.fullmatch(paragraph) else paragraph
 
 
 def split_sentences(text: str) -> tuple[str, ...]:
@@ -80,7 +89,9 @@ def split_paragraphs(
         for paragraph in normalized
         if paragraph
     )
-    return tuple(chain.from_iterable(expanded))
+    return tuple(
+        spoken_paragraph_text(paragraph) for paragraph in chain.from_iterable(expanded)
+    )
 
 
 def _line_end(text: str, start: int, width: int) -> int:
@@ -529,8 +540,11 @@ def playback_failure_message(error: PlaybackError) -> str:
 
 def synthesis_failure_message(error: SynthesisError) -> str:
     match error:
-        case SaySynthesisError(standard_error=standard_error):
-            return collapsed_detail(standard_error)
+        case (
+            SaySynthesisError(exit_code=exit_code, standard_error=standard_error)
+            | KokoroSynthesisError(exit_code=exit_code, standard_error=standard_error)
+        ):
+            return collapsed_detail(f"exit code {exit_code}: {standard_error}")
         case PhononSynthesisError(detail=detail):
             return collapsed_detail(detail)
         case GapSilenceError(detail=detail):
@@ -581,10 +595,17 @@ def baked_gap_milliseconds(
     return round(gap_milliseconds / speed)
 
 
+default_backend_binaries: Final = {"kokoro": "kokoro-tts"}
+
+
 def resolve_backend_binary(
     backend: str, explicit: str | None, environment: Mapping[str, str]
 ) -> str:
-    return explicit or environment.get("T2S_BACKEND_BIN") or backend
+    return (
+        explicit
+        or environment.get("T2S_BACKEND_BIN")
+        or default_backend_binaries.get(backend, backend)
+    )
 
 
 def default_play_binary(player: str) -> str:
