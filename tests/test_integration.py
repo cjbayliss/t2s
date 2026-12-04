@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -27,6 +28,7 @@ def run_doc(
     *extra: str,
     environment_extra: dict[str, str] | None = None,
     player: str | None = None,
+    play_bin: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     doc = tmp_path / "doc.txt"
     doc.write_text(text)
@@ -34,7 +36,9 @@ def run_doc(
     arguments = [str(doc), "--cache-dir", str(cache), *extra]
     if player:
         arguments += ["--player", player]
-    result = run_t2s(arguments, fakes, environment_extra=environment_extra)
+    result = run_t2s(
+        arguments, fakes, environment_extra=environment_extra, play_bin=play_bin
+    )
     return result, cache
 
 
@@ -91,6 +95,28 @@ def test_ffplay_smoke(fakes: Fakes, tmp_path: Path) -> None:
     result, _ = run_doc(fakes, tmp_path, DOC, "--player", "ffplay")
     assert result.returncode == 0, result.stderr
     assert fakes.played_texts() == PARAGRAPHS
+
+
+def test_mpv_smoke(fakes: Fakes, tmp_path: Path) -> None:
+    result, _ = run_doc(
+        fakes, tmp_path, DOC, "--player", "mpv", play_bin=fakes.mpv_binary
+    )
+    assert result.returncode == 0, result.stderr
+    assert fakes.mpv_played_texts() == PARAGRAPHS
+
+
+def test_mpv_pins_core_audio_flags_only_on_macos(fakes: Fakes, tmp_path: Path) -> None:
+    result, _ = run_doc(
+        fakes, tmp_path, DOC, "--player", "mpv", play_bin=fakes.mpv_binary
+    )
+    assert result.returncode == 0, result.stderr
+    raw_log = fakes.mpv_args_log.read_text(encoding="utf-8")
+    blocks = [block for block in raw_log.split("---") if block.strip()]
+    assert blocks, "fake mpv recorded no arguments"
+    arguments = blocks[0].splitlines()
+    assert "--idle=yes" in arguments
+    assert ("--audio-channels=stereo" in arguments) == (sys.platform == "darwin")
+    assert ("--audio-format=float" in arguments) == (sys.platform == "darwin")
 
 
 def test_stdin_pipeline(fakes: Fakes, tmp_path: Path) -> None:

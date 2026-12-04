@@ -110,6 +110,7 @@ def test_resolve_play_binary_precedence() -> None:
     assert resolve_play_binary(None, {}, "afplay") == "afplay"
     assert resolve_play_binary(None, {}, "auto") == "afplay"
     assert resolve_play_binary(None, {}, "ffplay") == "ffplay"
+    assert resolve_play_binary(None, {}, "mpv") == "mpv"
 
 
 def test_resolve_cache_directory_precedence() -> None:
@@ -133,6 +134,8 @@ def test_engine_choice_matrix() -> None:
     assert engine_choice("afplay", False) == "afplay"
     assert engine_choice("ffplay", True) == "ffplay"
     assert engine_choice("ffplay", False) == "ffplay"
+    assert engine_choice("mpv", True) == "mpv"
+    assert engine_choice("mpv", False) == "mpv"
     assert engine_choice("test", False) == "test"
     assert engine_choice("miniaudio", True) == "miniaudio"
     assert engine_choice("miniaudio", False) == "missing-miniaudio"
@@ -143,6 +146,7 @@ def test_engine_choice_matrix() -> None:
 def test_baked_gap_milliseconds_follows_engine_and_speed() -> None:
     assert baked_gap_milliseconds(300, 1.0, "ffplay") == 300
     assert baked_gap_milliseconds(300, 1.5, "afplay") == 200
+    assert baked_gap_milliseconds(300, 1.0, "mpv") == 300
     assert baked_gap_milliseconds(300, 1.75, "afplay-fallback") == 171
     assert baked_gap_milliseconds(300, 1.0, "miniaudio") == 0
     assert baked_gap_milliseconds(300, 1.0, "test") == 0

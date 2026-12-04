@@ -462,6 +462,8 @@ def handle_engine_event(
         case StreamFinished(index, chained):
             if state.mode != "playing":
                 return state, ()
+            if index < state.index:
+                return state, ()
             next_state = replace(state, index=index)
             if chained:
                 return next_state, ()
@@ -562,6 +564,7 @@ type EngineChoice = Literal[
     "test",
     "afplay",
     "ffplay",
+    "mpv",
     "afplay-fallback",
     "missing-miniaudio",
 ]
@@ -573,6 +576,8 @@ def engine_choice(player: str, have_miniaudio: bool) -> EngineChoice:
             return "afplay"
         case "ffplay", _:
             return "ffplay"
+        case "mpv", _:
+            return "mpv"
         case "test", _:
             return "test"
         case _, True:
@@ -584,7 +589,7 @@ def engine_choice(player: str, have_miniaudio: bool) -> EngineChoice:
 
 
 def bakes_gap_silence(choice: EngineChoice) -> bool:
-    return choice in ("afplay", "ffplay", "afplay-fallback")
+    return choice in ("afplay", "ffplay", "mpv", "afplay-fallback")
 
 
 def baked_gap_milliseconds(
@@ -609,7 +614,8 @@ def resolve_backend_binary(
 
 
 def default_play_binary(player: str) -> str:
-    return "ffplay" if player == "ffplay" else "afplay"
+    players: Final[dict[str, str]] = {"ffplay": "ffplay", "mpv": "mpv"}
+    return players.get(player, "afplay")
 
 
 def resolve_play_binary(

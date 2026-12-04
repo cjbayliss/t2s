@@ -34,6 +34,11 @@ uv tool install git+https://github.com/cjbayliss/t2s --with ptts
 - Optional: `ffplay` from FFmpeg on `PATH` for `--player ffplay`
   (cross-platform external-process playback; `--play-bin` can point at
   any player binary)
+- Optional: `mpv` on `PATH` for `--player mpv` (queues paragraphs into
+  one persistent mpv process over JSON IPC, so generated audio is
+  appended to the running player; on macOS it pins
+  `--audio-channels=stereo --audio-format=float` to work around a
+  CoreAudio issue in recent macOS releases)
 - Optional: the `ptts` Python package for the optional Phonon backend
   (installed with the `phonon` extra; it ships prebuilt wheels for
   supported platforms and needs no PyTorch)
@@ -81,6 +86,9 @@ t2s -B phonon -O voice=Easton -O duration_delta=-0.1 document.txt
 # Kokoro backend with a blended voice (downloads the model and voices
 # file once to $XDG_DATA_HOME/t2s/kokoro on first use)
 t2s -B kokoro -O voice=bf_emma,af_sarah document.txt
+
+# Queue paragraphs into one persistent mpv process (JSON IPC)
+t2s --player mpv document.txt
 ```
 
 Each paragraph is synthesized ahead of playback into an audio cache and

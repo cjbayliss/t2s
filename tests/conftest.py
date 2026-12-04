@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 os.environ.setdefault("COVERAGE_PROCESS_START", str(REPO / "pyproject.toml"))
 FAKE_SAY_SRC = Path(__file__).resolve().parent / "fake_say.py"
 FAKE_PLAY_SRC = Path(__file__).resolve().parent / "fake_play.py"
+FAKE_MPV_SRC = Path(__file__).resolve().parent / "fake_mpv.py"
 FAKE_PTTS_SRC = Path(__file__).resolve().parent / "fake_ptts.py"
 FAKE_KOKORO_SRC = Path(__file__).resolve().parent / "fake_kokoro.py"
 
@@ -40,9 +41,20 @@ class Fakes:
     kokoro_binary: str
     kokoro_log: Path
     kokoro_args_log: Path
+    mpv_binary: str
+    mpv_log: Path
+    mpv_args_log: Path
 
     def played_texts(self) -> list[str]:
         return texts_played(self.say_log, self.play_log)
+
+    def mpv_played_texts(self) -> list[str]:
+        return texts_played(self.say_log, self.mpv_log)
+
+    def mpv_invocation_lines(self) -> tuple[str, ...]:
+        if not self.mpv_args_log.exists():
+            return ()
+        return tuple(self.mpv_args_log.read_text(encoding="utf-8").splitlines())
 
     def kokoro_played_texts(self, play_log: Path) -> list[str]:
         return texts_played(self.kokoro_log, play_log)
@@ -78,7 +90,9 @@ def engine_log_environment(
     return environment, log
 
 
-def _wrapper(tmp_path: Path, name: str, src: Path, environment: dict[str, Path]) -> str:
+def _wrapper(
+    tmp_path: Path, name: str, src: Path, environment: Mapping[str, str | Path]
+) -> str:
     script = tmp_path / name
     lines = ["#!/bin/sh"]
     for key, value in environment.items():
@@ -97,8 +111,20 @@ def fakes(tmp_path: Path) -> Fakes:
     say_log = tmp_path / "say.log"
     kokoro_log = tmp_path / "kokoro.log"
     kokoro_args_log = tmp_path / "kokoro-args.log"
+    mpv_log = tmp_path / "mpv-play.log"
+    mpv_args_log = tmp_path / "mpv-args.log"
     say = _wrapper(tmp_path, "fake_say", FAKE_SAY_SRC, {"FAKE_SAY_LOG": say_log})
     play = _wrapper(tmp_path, "fake_play", FAKE_PLAY_SRC, {"FAKE_PLAY_LOG": play_log})
+    mpv = _wrapper(
+        tmp_path,
+        "fake_mpv",
+        FAKE_MPV_SRC,
+        {
+            "FAKE_MPV_LOG": mpv_log,
+            "FAKE_MPV_ARGS_LOG": mpv_args_log,
+            "FAKE_MPV_DELAY": "0.01",
+        },
+    )
     kokoro = _wrapper(
         tmp_path,
         "fake_kokoro",
@@ -116,6 +142,9 @@ def fakes(tmp_path: Path) -> Fakes:
         kokoro_binary=kokoro,
         kokoro_log=kokoro_log,
         kokoro_args_log=kokoro_args_log,
+        mpv_binary=mpv,
+        mpv_log=mpv_log,
+        mpv_args_log=mpv_args_log,
     )
 
 
@@ -180,10 +209,11 @@ def run_t2s(
     input: bytes | None = None,
     timeout: float = 30.0,
     backend_bin: bool = True,
+    play_bin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     command = [sys.executable, "-m", "t2s"]
     if fakes is not None:
-        command += ["--play-bin", fakes.play_binary]
+        command += ["--play-bin", play_bin or fakes.play_binary]
         if backend_bin:
             command += ["--backend-bin", fakes.say_binary]
     command += arguments

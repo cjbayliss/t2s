@@ -29,6 +29,15 @@ from t2s.monads import (
     read_reference,
     update_reference,
 )
+from t2s.mpv import (
+    MpvEngine,
+    make_mpv_engine,
+    mpv_engine_close,
+    mpv_engine_current_index,
+    mpv_engine_play,
+    mpv_engine_prime,
+    mpv_engine_stop_stream,
+)
 from t2s.pure import (
     EngineEvent,
     StreamCrashed,
@@ -687,7 +696,7 @@ def make_test_engine(
     )
 
 
-type Engine = StreamEngine | ProcessEngine
+type Engine = StreamEngine | ProcessEngine | MpvEngine
 
 
 def engine_play(engine: Engine, index: int, path: Path) -> IO[None]:
@@ -696,6 +705,8 @@ def engine_play(engine: Engine, index: int, path: Path) -> IO[None]:
             return stream_engine_play(engine, index, path)
         case ProcessEngine():
             return process_engine_play(engine, index, path)
+        case MpvEngine():
+            return mpv_engine_play(engine, index, path)
 
 
 def engine_prime(engine: Engine, index: int, path: Path) -> IO[None]:
@@ -704,6 +715,8 @@ def engine_prime(engine: Engine, index: int, path: Path) -> IO[None]:
             return stream_engine_prime(engine, index, path)
         case ProcessEngine():
             return io_pure(None)
+        case MpvEngine():
+            return mpv_engine_prime(engine, index, path)
 
 
 def engine_stop_stream(engine: Engine) -> IO[None]:
@@ -712,6 +725,8 @@ def engine_stop_stream(engine: Engine) -> IO[None]:
             return stream_engine_stop_stream(engine)
         case ProcessEngine():
             return process_engine_stop_stream(engine)
+        case MpvEngine():
+            return mpv_engine_stop_stream(engine)
 
 
 def engine_current_index(engine: Engine) -> IO[int | None]:
@@ -720,6 +735,8 @@ def engine_current_index(engine: Engine) -> IO[int | None]:
             return stream_engine_current_index(engine)
         case ProcessEngine():
             return process_engine_current_index(engine)
+        case MpvEngine():
+            return mpv_engine_current_index(engine)
 
 
 def engine_stalled(engine: Engine, timeout_seconds: float) -> IO[bool]:
@@ -727,6 +744,8 @@ def engine_stalled(engine: Engine, timeout_seconds: float) -> IO[bool]:
         case StreamEngine():
             return stream_stalled(engine, timeout_seconds)
         case ProcessEngine():
+            return io_pure(False)
+        case MpvEngine():
             return io_pure(False)
 
 
@@ -736,6 +755,8 @@ def engine_reset(engine: Engine) -> IO[None]:
             return close_device(engine)
         case ProcessEngine():
             return process_engine_stop_stream(engine)
+        case MpvEngine():
+            return mpv_engine_stop_stream(engine)
 
 
 def engine_close(engine: Engine) -> IO[None]:
@@ -744,6 +765,8 @@ def engine_close(engine: Engine) -> IO[None]:
             return stream_engine_close(engine)
         case ProcessEngine():
             return process_engine_close(engine)
+        case MpvEngine():
+            return mpv_engine_close(engine)
 
 
 def make_engine(
@@ -771,6 +794,8 @@ def make_engine(
                 return io_run(
                     make_process_engine(play_command, speed=speed, player="ffplay")
                 )
+            case "mpv":
+                return io_run(make_mpv_engine(play_command, speed=speed))
             case _:
                 return io_run(make_process_engine(play_command, speed=speed))
 

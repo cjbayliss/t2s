@@ -131,7 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help="audio player binary (default: afplay, or ffplay with "
-        "--player ffplay, or $T2S_PLAY_BIN)",
+        "--player ffplay, or mpv with --player mpv, or $T2S_PLAY_BIN)",
     )
     parser.add_argument(
         "--gap",
@@ -145,10 +145,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--player",
         default="auto",
-        choices=["auto", "miniaudio", "afplay", "ffplay", "test"],
+        choices=["auto", "miniaudio", "afplay", "ffplay", "mpv", "test"],
         help="playback engine: miniaudio (gapless in-process "
         "streaming), afplay (external process fallback), ffplay "
         "(cross-platform external process, needs ffmpeg's ffplay), "
+        "mpv (queues paragraphs into one persistent mpv process over "
+        "JSON IPC; on macOS it pins --audio-channels=stereo and "
+        "--audio-format=float to work around a CoreAudio issue), "
         "test (headless, for t2s's own tests), or auto "
         "(default: miniaudio, falls back to afplay)",
     )
@@ -160,8 +163,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="playback speed multiplier (default: 1.0; range 0.5-3.0). "
         "The miniaudio engine time-stretches the audio and keeps the "
         "pitch; the afplay engine passes -r to the player, which raises "
-        "the pitch; the ffplay engine applies the atempo filter, which "
-        "keeps the pitch",
+        "the pitch; the ffplay engine applies the atempo filter and the "
+        "mpv engine passes --speed to the player, both of which keep "
+        "the pitch",
     )
     parser.add_argument("--version", action="version", version=metadata.version("t2s"))
     return parser
