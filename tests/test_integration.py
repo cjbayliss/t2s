@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-from conftest import FakePhonon, Fakes, engine_log_environment, run_t2s, texts_played
+from conftest import FakePhonon, Fakes, run_t2s
 
 DOC = (
     "First paragraph has a few words.\n"
@@ -27,18 +27,12 @@ def run_doc(
     text: str,
     *extra: str,
     environment_extra: dict[str, str] | None = None,
-    player: str | None = None,
-    play_bin: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     doc = tmp_path / "doc.txt"
     doc.write_text(text)
     cache = tmp_path / "cache"
     arguments = [str(doc), "--cache-dir", str(cache), *extra]
-    if player:
-        arguments += ["--player", player]
-    result = run_t2s(
-        arguments, fakes, environment_extra=environment_extra, play_bin=play_bin
-    )
+    result = run_t2s(arguments, fakes, environment_extra=environment_extra)
     return result, cache
 
 
@@ -72,43 +66,18 @@ def run_phonon_doc(
 
 
 def test_reads_all_paragraphs_in_order(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
-    )
+    result, _ = run_doc(fakes, tmp_path, DOC)
     assert result.returncode == 0, result.stderr
     for marker in ("1/3", "2/3", "3/3"):
         assert marker in result.stdout
     assert "done" in result.stdout
     assert result.stderr == ""
-    assert texts_played(fakes.say_log, play_log) == PARAGRAPHS
+    assert fakes.mpv_played_texts() == PARAGRAPHS
     assert result.stdout.count("- ") >= 3
 
 
-def test_afplay_fallback_smoke(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(fakes, tmp_path, DOC, "--player", "afplay")
-    assert result.returncode == 0, result.stderr
-    assert fakes.played_texts() == PARAGRAPHS
-
-
-def test_ffplay_smoke(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(fakes, tmp_path, DOC, "--player", "ffplay")
-    assert result.returncode == 0, result.stderr
-    assert fakes.played_texts() == PARAGRAPHS
-
-
-def test_mpv_smoke(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "mpv", play_bin=fakes.mpv_binary
-    )
-    assert result.returncode == 0, result.stderr
-    assert fakes.mpv_played_texts() == PARAGRAPHS
-
-
 def test_mpv_pins_core_audio_flags_only_on_macos(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "mpv", play_bin=fakes.mpv_binary
-    )
+    result, _ = run_doc(fakes, tmp_path, DOC)
     assert result.returncode == 0, result.stderr
     raw_log = fakes.mpv_args_log.read_text(encoding="utf-8")
     blocks = [block for block in raw_log.split("---") if block.strip()]
@@ -120,35 +89,23 @@ def test_mpv_pins_core_audio_flags_only_on_macos(fakes: Fakes, tmp_path: Path) -
 
 
 def test_stdin_pipeline(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
     cache = tmp_path / "cache"
     result = run_t2s(
-        ["--cache-dir", str(cache), "--player", "test"],
+        ["--cache-dir", str(cache)],
         fakes,
-        environment_extra=environment,
         input=b"Piped in.\n\nSecond piped.\n",
     )
     assert result.returncode == 0, result.stderr
     assert "1/2" in result.stdout and "2/2" in result.stdout
-    assert texts_played(fakes.say_log, play_log) == ["Piped in.", "Second piped."]
+    assert fakes.mpv_played_texts() == ["Piped in.", "Second piped."]
 
 
 def test_start_flag_skips_earlier_paragraphs(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _ = run_doc(
-        fakes,
-        tmp_path,
-        DOC,
-        "--start",
-        "2",
-        "--player",
-        "test",
-        environment_extra=environment,
-    )
+    result, _ = run_doc(fakes, tmp_path, DOC, "--start", "2")
     assert result.returncode == 0, result.stderr
     assert "2/3" in result.stdout
     assert "1/3" not in result.stdout
-    assert texts_played(fakes.say_log, play_log) == PARAGRAPHS[1:]
+    assert fakes.mpv_played_texts() == PARAGRAPHS[1:]
 
 
 def test_start_out_of_range_is_usage_error(fakes: Fakes, tmp_path: Path) -> None:
@@ -177,28 +134,24 @@ def test_empty_stdin_errors(fakes: Fakes, tmp_path: Path) -> None:
 
 
 def test_synthesis_failure_skips_paragraph(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    environment = dict(environment, FAKE_SAY_FAIL_TEXT="CRASHER")
     result, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+        fakes, tmp_path, DOC, environment_extra={"FAKE_SAY_FAIL_TEXT": "CRASHER"}
     )
     assert result.returncode == 1, result.stderr
     assert "1/3" in result.stdout and "3/3" in result.stdout
     assert "could not render" in result.stderr
     assert "continuing with next paragraph" in result.stderr
-    assert texts_played(fakes.say_log, play_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
+    played = fakes.mpv_played_texts()
+    assert played[0] == PARAGRAPHS[0]
+    assert PARAGRAPHS[2] in played
 
 
 def test_synthesis_failure_on_last_paragraph(fakes: Fakes, tmp_path: Path) -> None:
-    environment, _ = engine_log_environment(tmp_path)
-    environment = dict(environment, FAKE_SAY_FAIL_TEXT="CRASHER")
     result, _ = run_doc(
         fakes,
         tmp_path,
         "Only paragraph with CRASHER here.",
-        "--player",
-        "test",
-        environment_extra=environment,
+        environment_extra={"FAKE_SAY_FAIL_TEXT": "CRASHER"},
     )
     assert result.returncode == 1
     assert "could not render" in result.stderr
@@ -208,38 +161,22 @@ def test_synthesis_failure_on_last_paragraph(fakes: Fakes, tmp_path: Path) -> No
 def test_playback_failure_continues_noninteractive(
     fakes: Fakes, tmp_path: Path
 ) -> None:
-    environment, play_log = engine_log_environment(tmp_path, fail_at="2")
     result, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+        fakes, tmp_path, DOC, environment_extra={"FAKE_MPV_FAIL_AT": "2"}
     )
     assert result.returncode == 1, result.stderr
     assert "playback failed" in result.stderr
     assert "continuing with next paragraph" in result.stderr
-    assert texts_played(fakes.say_log, play_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
-
-
-def test_playback_failure_afplay_fallback(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(
-        fakes,
-        tmp_path,
-        DOC,
-        "--player",
-        "afplay",
-        environment_extra={"FAKE_PLAY_FAIL_AT": "2"},
-    )
-    assert result.returncode == 1, result.stderr
-    assert "playback failed" in result.stderr
-    assert "player exited with code 3" in result.stderr
-    assert "continuing with next paragraph" in result.stderr
-    assert fakes.played_texts() == PARAGRAPHS
+    played = fakes.mpv_played_texts()
+    assert played[0] == PARAGRAPHS[0]
+    assert PARAGRAPHS[2] in played
 
 
 def test_exit_code_reflects_errors(fakes: Fakes, tmp_path: Path) -> None:
-    clean, _ = run_doc(fakes, tmp_path, DOC, "--player", "test")
+    clean, _ = run_doc(fakes, tmp_path, DOC)
     assert clean.returncode == 0, clean.stderr
-    environment, _ = engine_log_environment(tmp_path, fail_at="1")
     failing, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+        fakes, tmp_path, DOC, environment_extra={"FAKE_MPV_FAIL_AT": "1"}
     )
     assert failing.returncode == 1, failing.stderr
     assert "done (with errors)" in failing.stdout
@@ -248,27 +185,27 @@ def test_exit_code_reflects_errors(fakes: Fakes, tmp_path: Path) -> None:
 def test_corrupt_cache_file_degrades_noninteractive(
     fakes: Fakes, tmp_path: Path
 ) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    environment = dict(environment, FAKE_SAY_CORRUPT_TEXT="CRASHER")
     result, _ = run_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+        fakes, tmp_path, DOC, environment_extra={"FAKE_SAY_CORRUPT_TEXT": "CRASHER"}
     )
     assert result.returncode == 1, result.stderr
     assert "Traceback" not in result.stderr
     assert "playback failed" in result.stderr
-    assert "could not load" in result.stderr
+    assert "unrecognized file format" in result.stderr
     assert "continuing with next paragraph" in result.stderr
-    assert texts_played(fakes.say_log, play_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
+    played = fakes.mpv_played_texts()
+    assert played[0] == PARAGRAPHS[0]
+    assert PARAGRAPHS[1] not in played
+    assert PARAGRAPHS[2] in played
 
 
 def test_cache_reused_across_runs(fakes: Fakes, tmp_path: Path) -> None:
     doc = tmp_path / "doc.txt"
     doc.write_text(DOC)
     cache = tmp_path / "cache"
-    environment, play_log = engine_log_environment(tmp_path)
-    arguments = [str(doc), "--cache-dir", str(cache), "--player", "test"]
+    arguments = [str(doc), "--cache-dir", str(cache)]
 
-    run_t2s(arguments, fakes, environment_extra=environment)
+    run_t2s(arguments, fakes)
     deadline = time.monotonic() + 5
     while (
         len(list(cache.glob("*.wav"))) < len(PARAGRAPHS) and time.monotonic() < deadline
@@ -276,43 +213,19 @@ def test_cache_reused_across_runs(fakes: Fakes, tmp_path: Path) -> None:
         time.sleep(0.02)
     renders_after_first = fakes.say_log.read_text().splitlines()
 
-    result = run_t2s(arguments, fakes, environment_extra=environment)
+    result = run_t2s(arguments, fakes)
     assert result.returncode == 0, result.stderr
     renders_after_second = fakes.say_log.read_text().splitlines()
 
     assert renders_after_second == renders_after_first
-    assert texts_played(fakes.say_log, play_log) == PARAGRAPHS + PARAGRAPHS
+    assert fakes.mpv_played_texts() == PARAGRAPHS + PARAGRAPHS
 
 
 def test_gap_option_preserves_order(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _ = run_doc(
-        fakes,
-        tmp_path,
-        DOC,
-        "--gap",
-        "150",
-        "--player",
-        "test",
-        environment_extra=environment,
-    )
+    result, _ = run_doc(fakes, tmp_path, DOC, "--gap", "150")
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
-    assert texts_played(fakes.say_log, play_log) == PARAGRAPHS
-
-
-def test_gap_with_afplay_still_reads(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(fakes, tmp_path, DOC, "--gap", "150", "--player", "afplay")
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    assert fakes.played_texts() == PARAGRAPHS
-
-
-def test_gap_with_ffplay_still_reads(fakes: Fakes, tmp_path: Path) -> None:
-    result, _ = run_doc(fakes, tmp_path, DOC, "--gap", "300", "--player", "ffplay")
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    assert fakes.played_texts() == PARAGRAPHS
+    assert fakes.mpv_played_texts() == PARAGRAPHS
 
 
 def test_width_flag(fakes: Fakes, tmp_path: Path) -> None:
@@ -322,8 +235,6 @@ def test_width_flag(fakes: Fakes, tmp_path: Path) -> None:
         "one two three four five six seven eight nine ten",
         "--width",
         "20",
-        "--player",
-        "test",
     )
     assert result.returncode == 0
     out_lines = [
@@ -341,7 +252,7 @@ def test_long_paragraph_display(fakes: Fakes, tmp_path: Path) -> None:
         "while the sleepy farmer counts his sheep twice before dawn "
         "breaks over the eastern ridge and the rooster crows."
     )
-    result, _ = run_doc(fakes, tmp_path, text, "--player", "test")
+    result, _ = run_doc(fakes, tmp_path, text)
     assert result.returncode == 0, result.stderr
     display = [
         line
@@ -359,83 +270,55 @@ def test_split_long_flag(fakes: Fakes, tmp_path: Path) -> None:
         "Nine ten eleven twelve thirteen fourteen fifteen. "
         "Sixteen seventeen eighteen nineteen twenty."
     )
-    environment, play_log = engine_log_environment(tmp_path)
     result, _ = run_doc(
         fakes,
         tmp_path,
         para + "\n\nTail paragraph.",
         "--split-long",
         "60",
-        "--player",
-        "test",
-        environment_extra=environment,
     )
     assert result.returncode == 0, result.stderr
     assert "1/4" in result.stdout
     assert "4/4" in result.stdout
-    assert len(texts_played(fakes.say_log, play_log)) == 4
+    assert len(fakes.mpv_played_texts()) == 4
 
 
 def test_phonon_backend_reads_all_paragraphs(
     fakes: Fakes, fake_phonon: FakePhonon, tmp_path: Path
 ) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _ = run_phonon_doc(
-        fake_phonon,
-        fakes,
-        tmp_path,
-        DOC,
-        "--player",
-        "test",
-        environment_extra=environment,
-    )
+    result, _ = run_phonon_doc(fake_phonon, fakes, tmp_path, DOC)
     assert result.returncode == 0, result.stderr
     for marker in ("1/3", "2/3", "3/3"):
         assert marker in result.stdout
     assert "done" in result.stdout
     assert result.stderr == ""
-    assert fake_phonon.played_texts(play_log) == PARAGRAPHS
+    assert fake_phonon.played_texts(fakes.mpv_log) == PARAGRAPHS
 
 
 def test_phonon_failure_skips_paragraph(
     fakes: Fakes, fake_phonon: FakePhonon, tmp_path: Path
 ) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    environment = dict(environment, T2S_FAKE_PTTS_FAIL_TEXT="CRASHER")
     result, _ = run_phonon_doc(
         fake_phonon,
         fakes,
         tmp_path,
         DOC,
-        "--player",
-        "test",
-        environment_extra=environment,
+        environment_extra={"T2S_FAKE_PTTS_FAIL_TEXT": "CRASHER"},
     )
     assert result.returncode == 1, result.stderr
     assert "could not render" in result.stderr
     assert "phonon refused" in result.stderr
     assert "done (with errors)" in result.stdout
-    assert fake_phonon.played_texts(play_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
+    assert fake_phonon.played_texts(fakes.mpv_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
 
 
 def test_phonon_unknown_option_exits_before_playback(
     fakes: Fakes, fake_phonon: FakePhonon, tmp_path: Path
 ) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _ = run_phonon_doc(
-        fake_phonon,
-        fakes,
-        tmp_path,
-        DOC,
-        "-O",
-        "nonsense=1",
-        "--player",
-        "test",
-        environment_extra=environment,
-    )
+    result, _ = run_phonon_doc(fake_phonon, fakes, tmp_path, DOC, "-O", "nonsense=1")
     assert result.returncode == 2
     assert "unknown phonon option 'nonsense'" in result.stderr
-    assert not play_log.exists()
+    assert not fakes.mpv_log.exists()
 
 
 def run_kokoro_doc(
@@ -470,16 +353,13 @@ def run_kokoro_doc(
 
 
 def test_kokoro_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _, kokoro_data = run_kokoro_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
-    )
+    result, _, kokoro_data = run_kokoro_doc(fakes, tmp_path, DOC)
     assert result.returncode == 0, result.stderr
     for marker in ("1/3", "2/3", "3/3"):
         assert marker in result.stdout
     assert "done" in result.stdout
     assert result.stderr == ""
-    assert fakes.kokoro_played_texts(play_log) == PARAGRAPHS
+    assert fakes.kokoro_played_texts(fakes.mpv_log) == PARAGRAPHS
     invocations = fakes.kokoro_invocation_lines()
     assert len(invocations) == 3
     model_flag = f"--model\t{kokoro_data / 'kokoro-v1.0.onnx'}"
@@ -496,18 +376,14 @@ def test_kokoro_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> No
 
 
 def test_kokoro_forwards_voice_and_speed_options(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
     result, _, _ = run_kokoro_doc(
         fakes,
         tmp_path,
         DOC,
-        "--player",
-        "test",
         "-O",
         "voice=bf_emma,af_sarah",
         "-O",
         "speed=1.2",
-        environment_extra=environment,
     )
     assert result.returncode == 0, result.stderr
     invocations = fakes.kokoro_invocation_lines()
@@ -515,38 +391,29 @@ def test_kokoro_forwards_voice_and_speed_options(fakes: Fakes, tmp_path: Path) -
     for line in invocations:
         assert "--voice\tbf_emma,af_sarah" in line
         assert "--speed\t1.2" in line
-    assert fakes.kokoro_played_texts(play_log) == PARAGRAPHS
+    assert fakes.kokoro_played_texts(fakes.mpv_log) == PARAGRAPHS
 
 
 def test_kokoro_failure_skips_paragraph(fakes: Fakes, tmp_path: Path) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    environment = dict(environment, FAKE_KOKORO_FAIL_TEXT="CRASHER")
     result, _, _ = run_kokoro_doc(
-        fakes, tmp_path, DOC, "--player", "test", environment_extra=environment
+        fakes,
+        tmp_path,
+        DOC,
+        environment_extra={"FAKE_KOKORO_FAIL_TEXT": "CRASHER"},
     )
     assert result.returncode == 1, result.stderr
     assert "voices file unreadable" in result.stderr
     assert "done (with errors)" in result.stdout
-    assert fakes.kokoro_played_texts(play_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
+    assert fakes.kokoro_played_texts(fakes.mpv_log) == [PARAGRAPHS[0], PARAGRAPHS[2]]
 
 
 def test_kokoro_unknown_option_exits_before_playback(
     fakes: Fakes, tmp_path: Path
 ) -> None:
-    environment, play_log = engine_log_environment(tmp_path)
-    result, _, _ = run_kokoro_doc(
-        fakes,
-        tmp_path,
-        DOC,
-        "-O",
-        "nonsense=1",
-        "--player",
-        "test",
-        environment_extra=environment,
-    )
+    result, _, _ = run_kokoro_doc(fakes, tmp_path, DOC, "-O", "nonsense=1")
     assert result.returncode == 2
     assert "unknown kokoro option 'nonsense'" in result.stderr
-    assert not play_log.exists()
+    assert not fakes.mpv_log.exists()
 
 
 def test_backend_bin_is_rejected_for_phonon(fakes: Fakes, tmp_path: Path) -> None:

@@ -126,34 +126,22 @@ def build_parser() -> argparse.ArgumentParser:
         "or $T2S_BACKEND_BIN); useful for testing with a fake",
     )
     parser.add_argument(
-        "--play-bin",
-        dest="play_binary",
-        default=None,
-        metavar="PATH",
-        help="audio player binary (default: afplay, or ffplay with "
-        "--player ffplay, or mpv with --player mpv, or $T2S_PLAY_BIN)",
-    )
-    parser.add_argument(
         "--gap",
         type=int,
         default=0,
         metavar="MS",
         help="silence between paragraphs in milliseconds (default: 0; "
-        "the miniaudio engine inserts it into the audio stream, "
-        "process players get it baked into the synthesized audio)",
+        "baked into the synthesized audio)",
     )
     parser.add_argument(
         "--player",
-        default="auto",
-        choices=["auto", "miniaudio", "afplay", "ffplay", "mpv", "test"],
-        help="playback engine: miniaudio (gapless in-process "
-        "streaming), afplay (external process fallback), ffplay "
-        "(cross-platform external process, needs ffmpeg's ffplay), "
-        "mpv (queues paragraphs into one persistent mpv process over "
-        "JSON IPC; on macOS it pins --audio-channels=stereo and "
-        "--audio-format=float to work around a CoreAudio issue), "
-        "test (headless, for t2s's own tests), or auto "
-        "(default: miniaudio, falls back to afplay)",
+        default="mpv",
+        choices=["mpv", "test"],
+        help="playback engine: mpv (default; queues paragraphs into one "
+        "persistent mpv process over JSON IPC; on macOS it pins "
+        "--audio-channels=stereo and --audio-format=float to work "
+        "around a CoreAudio issue) or test (headless, for t2s's own "
+        "tests)",
     )
     parser.add_argument(
         "--speed",
@@ -161,10 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.0,
         metavar="RATE",
         help="playback speed multiplier (default: 1.0; range 0.5-3.0). "
-        "The miniaudio engine time-stretches the audio and keeps the "
-        "pitch; the afplay engine passes -r to the player, which raises "
-        "the pitch; the ffplay engine applies the atempo filter and the "
-        "mpv engine passes --speed to the player, both of which keep "
+        "The mpv engine passes --speed to the player, which keeps "
         "the pitch",
     )
     parser.add_argument("--version", action="version", version=metadata.version("t2s"))

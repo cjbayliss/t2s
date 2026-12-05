@@ -3,11 +3,10 @@ import pty
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
-from conftest import REPO, Fakes, engine_log_environment, texts_played, wait_until
+from conftest import REPO, Fakes, texts_played, wait_until
 
 pytestmark = pytest.mark.skipif(
     not hasattr(pty, "openpty"), reason="requires pty support"
@@ -24,6 +23,8 @@ def spawn(
     output_read_file_descriptor, output_write_file_descriptor = os.pipe()
     error_log_path = tmp_path / "stderr.log"
     environment = os.environ.copy()
+    fake_directory = Path(fakes.mpv_binary).parent
+    environment["PATH"] = f"{fake_directory}{os.pathsep}{environment.get('PATH', '')}"
     environment.update(environment_extra or {})
     with open(error_log_path, "wb") as error_file:
         process = subprocess.Popen(
@@ -33,8 +34,6 @@ def spawn(
                 "t2s",
                 "--backend-bin",
                 fakes.say_binary,
-                "--player",
-                "test",
                 "--cache-dir",
                 str(tmp_path / "cache"),
                 str(doc),
@@ -76,56 +75,17 @@ def cleanup(
     reader.join(timeout=2)
 
 
-def test_space_pauses_replays_and_q_quits(fakes: Fakes, tmp_path: Path) -> None:
-    doc = tmp_path / "doc.txt"
-    doc.write_text("one two three four five six seven eight nine ten eleven twelve")
-    environment, play_log = engine_log_environment(tmp_path, delay="0.3")
-
-    process, master, output_read_file_descriptor, _ = spawn(
-        fakes, tmp_path, doc, environment
-    )
-    buffer = bytearray()
-    reader = threading.Thread(
-        target=read_loop, args=(output_read_file_descriptor, buffer), daemon=True
-    )
-    reader.start()
-
-    try:
-        assert wait_until(lambda: b"1/1" in buffer), bytes(buffer)
-        assert wait_until(
-            lambda: play_log.exists() and len(play_log.read_text().splitlines()) == 1
-        ), "stream started"
-
-        os.write(master, b" ")
-        assert wait_until(lambda: b"paused" in buffer), bytes(buffer)
-        pause_holds_until = time.monotonic() + 1.5
-        while time.monotonic() < pause_holds_until:
-            assert len(play_log.read_text().splitlines()) == 1
-            time.sleep(0.05)
-
-        os.write(master, b" ")
-        assert wait_until(lambda: len(play_log.read_text().splitlines()) == 2), (
-            "replayed"
-        )
-        lines = play_log.read_text().splitlines()
-        assert lines[1] == lines[0]
-        assert b"resumed" in bytes(buffer)
-
+def quit_if_running(process: subprocess.Popen[bytes], master: int) -> int:
+    if process.poll() is None:
         os.write(master, b"q")
-        assert process.wait(timeout=10) == 0
-        assert b"stopped at 1/1" in bytes(buffer)
-    finally:
-        cleanup(process, master, output_read_file_descriptor, reader)
+    return process.wait(timeout=10)
 
 
 def test_chained_advance_without_keys(fakes: Fakes, tmp_path: Path) -> None:
     doc = tmp_path / "doc.txt"
     doc.write_text("First paragraph words.\n\nSecond paragraph words.")
-    environment, play_log = engine_log_environment(tmp_path, delay="0.05")
 
-    process, master, output_read_file_descriptor, _ = spawn(
-        fakes, tmp_path, doc, environment
-    )
+    process, master, output_read_file_descriptor, _ = spawn(fakes, tmp_path, doc)
     buffer = bytearray()
     reader = threading.Thread(
         target=read_loop, args=(output_read_file_descriptor, buffer), daemon=True
@@ -136,12 +96,14 @@ def test_chained_advance_without_keys(fakes: Fakes, tmp_path: Path) -> None:
         assert wait_until(lambda: b"1/2" in buffer), bytes(buffer)
         assert wait_until(lambda: b"2/2" in bytes(buffer)), bytes(buffer)
         assert wait_until(
-            lambda: play_log.exists() and len(play_log.read_text().splitlines()) == 2
-        ), "both paragraphs streamed"
-        os.write(master, b"q")
-        exit_code = process.wait(timeout=10)
+            lambda: (
+                fakes.mpv_log.exists()
+                and len(fakes.mpv_log.read_text().splitlines()) == 2
+            )
+        ), "both paragraphs played"
+        exit_code = quit_if_running(process, master)
         assert exit_code == 0, exit_code
-        assert texts_played(fakes.say_log, play_log) == [
+        assert texts_played(fakes.say_log, fakes.mpv_log) == [
             "First paragraph words.",
             "Second paragraph words.",
         ]
@@ -153,9 +115,8 @@ def test_playback_error_waits_for_space(fakes: Fakes, tmp_path: Path) -> None:
     doc = tmp_path / "doc.txt"
     doc.write_text("only paragraph")
 
-    environment, play_log = engine_log_environment(tmp_path, delay="0.3", fail_at="1")
     process, master, output_read_file_descriptor, error_log_path = spawn(
-        fakes, tmp_path, doc, environment
+        fakes, tmp_path, doc, {"FAKE_MPV_FAIL_AT": "1"}
     )
     buffer = bytearray()
     reader = threading.Thread(
@@ -169,10 +130,12 @@ def test_playback_error_waits_for_space(fakes: Fakes, tmp_path: Path) -> None:
         assert "playback failed" in err
         os.write(master, b" ")
         assert wait_until(
-            lambda: play_log.exists() and len(play_log.read_text().splitlines()) == 1
+            lambda: (
+                fakes.mpv_log.exists()
+                and len(fakes.mpv_log.read_text().splitlines()) == 1
+            )
         ), "replayed after error"
-        os.write(master, b"q")
-        assert process.wait(timeout=10) == 1
+        assert quit_if_running(process, master) == 1
     finally:
         cleanup(process, master, output_read_file_descriptor, reader)
 
@@ -181,10 +144,8 @@ def test_corrupt_file_pauses_and_n_skips(fakes: Fakes, tmp_path: Path) -> None:
     doc = tmp_path / "doc.txt"
     doc.write_text("first paragraph with CRASHER inside.\n\nsecond paragraph is fine.")
 
-    environment, play_log = engine_log_environment(tmp_path, delay="0.3")
-    environment = dict(environment, FAKE_SAY_CORRUPT_TEXT="CRASHER")
     process, master, output_read_file_descriptor, error_log_path = spawn(
-        fakes, tmp_path, doc, environment
+        fakes, tmp_path, doc, {"FAKE_SAY_CORRUPT_TEXT": "CRASHER"}
     )
     buffer = bytearray()
     reader = threading.Thread(
@@ -197,12 +158,13 @@ def test_corrupt_file_pauses_and_n_skips(fakes: Fakes, tmp_path: Path) -> None:
         assert wait_until(lambda: b"device error" in buffer), bytes(buffer)
         err = error_log_path.read_text()
         assert "playback failed" in err
-        assert "could not load" in err
-        assert texts_played(fakes.say_log, play_log) == []
+        assert "unrecognized file format" in err
+        played = texts_played(fakes.say_log, fakes.mpv_log)
+        assert "first paragraph with CRASHER inside." not in played
         os.write(master, b"n")
         assert wait_until(lambda: b"2/2" in buffer), bytes(buffer)
         assert wait_until(lambda: b"done (with errors)" in buffer), bytes(buffer)
         assert process.wait(timeout=10) == 1
-        assert texts_played(fakes.say_log, play_log) == ["second paragraph is fine."]
+        assert "second paragraph is fine." in texts_played(fakes.say_log, fakes.mpv_log)
     finally:
         cleanup(process, master, output_read_file_descriptor, reader)

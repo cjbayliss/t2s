@@ -559,37 +559,15 @@ def prefetch_window(cursor: int, ahead: int, count: int) -> tuple[int, ...]:
     return tuple(range(cursor, min(cursor + ahead + 1, count)))
 
 
-type EngineChoice = Literal[
-    "miniaudio",
-    "test",
-    "afplay",
-    "ffplay",
-    "mpv",
-    "afplay-fallback",
-    "missing-miniaudio",
-]
+type EngineChoice = Literal["mpv", "test"]
 
 
-def engine_choice(player: str, have_miniaudio: bool) -> EngineChoice:
-    match player, have_miniaudio:
-        case "afplay", _:
-            return "afplay"
-        case "ffplay", _:
-            return "ffplay"
-        case "mpv", _:
-            return "mpv"
-        case "test", _:
-            return "test"
-        case _, True:
-            return "miniaudio"
-        case "miniaudio", _:
-            return "missing-miniaudio"
-        case _:
-            return "afplay-fallback"
+def engine_choice(player: str) -> EngineChoice:
+    return "mpv"
 
 
 def bakes_gap_silence(choice: EngineChoice) -> bool:
-    return choice in ("afplay", "ffplay", "mpv", "afplay-fallback")
+    return choice == "mpv"
 
 
 def baked_gap_milliseconds(
@@ -611,17 +589,6 @@ def resolve_backend_binary(
         or environment.get("T2S_BACKEND_BIN")
         or default_backend_binaries.get(backend, backend)
     )
-
-
-def default_play_binary(player: str) -> str:
-    players: Final[dict[str, str]] = {"ffplay": "ffplay", "mpv": "mpv"}
-    return players.get(player, "afplay")
-
-
-def resolve_play_binary(
-    explicit: str | None, environment: Mapping[str, str], player: str
-) -> str:
-    return explicit or environment.get("T2S_PLAY_BIN") or default_play_binary(player)
 
 
 def resolve_cache_directory(

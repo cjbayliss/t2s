@@ -8,13 +8,11 @@ import termios
 import tty
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from functools import reduce
 from pathlib import Path
 from typing import Final, final
 
 from t2s.effects import path_exists, print_error, print_line
 from t2s.engines import (
-    AudioLibrary,
     Engine,
     default_data_format,
     engine_close,
@@ -24,7 +22,6 @@ from t2s.engines import (
     engine_reset,
     engine_stalled,
     engine_stop_stream,
-    load_audio_library,
     make_engine,
 )
 from t2s.errors import StartupError, SynthesisError
@@ -55,7 +52,6 @@ from t2s.pure import (
     ClearFailure,
     Effect,
     Effects,
-    EngineChoice,
     EngineEvent,
     Note,
     PlayOutcome,
@@ -73,7 +69,6 @@ from t2s.pure import (
     handle_key,
     resolve_backend_binary,
     resolve_cache_directory,
-    resolve_play_binary,
     say_command,
     synthesis_failure_message,
     wrap_offsets,
@@ -110,7 +105,6 @@ class Arguments:
     ahead: int
     cache_directory: str | None
     cache_limit_megabytes: float
-    play_binary: str | None
     gap_milliseconds: int
     player: str
     speed: float
@@ -128,7 +122,6 @@ def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Argumen
         ahead=namespace_arguments.ahead,
         cache_directory=namespace_arguments.cache_directory,
         cache_limit_megabytes=namespace_arguments.cache_limit_megabytes,
-        play_binary=namespace_arguments.play_binary,
         gap_milliseconds=namespace_arguments.gap,
         player=namespace_arguments.player,
         speed=namespace_arguments.speed,
@@ -171,17 +164,6 @@ def open_key_source() -> IO[KeySource | None]:
         )
 
     return io(opened)
-
-
-def engine_warnings(choice: EngineChoice) -> tuple[str, ...]:
-    return (
-        (
-            "t2s: miniaudio is not installed - falling back to afplay "
-            "(pip install miniaudio for gapless playback)",
-        )
-        if choice == "afplay-fallback"
-        else ()
-    )
 
 
 def synthesis_startup(
@@ -259,7 +241,7 @@ def synthesis_startup(
 
 
 def build_app(
-    arguments: Arguments, paragraphs: tuple[str, ...], audio: AudioLibrary | None
+    arguments: Arguments, paragraphs: tuple[str, ...]
 ) -> IO[Result[App, StartupError]]:
     def built() -> Result[App, StartupError]:
         environment = os.environ
@@ -268,7 +250,7 @@ def build_app(
                 return Failure(error)
             case Success(started):
                 synthesis_plan, backend_key_material = started
-        choice = engine_choice(arguments.player, audio is not None)
+        choice = engine_choice(arguments.player)
         gap_milliseconds = baked_gap_milliseconds(
             arguments.gap_milliseconds, arguments.speed, choice
         )
@@ -295,16 +277,12 @@ def build_app(
                 gap_milliseconds=gap_milliseconds,
             )
         )
-        play_command = (
-            resolve_play_binary(arguments.play_binary, environment, arguments.player),
-        )
         engine = io_run(
             make_engine(
                 arguments.player,
-                play_command,
+                ("mpv",),
                 arguments.gap_milliseconds,
                 environment,
-                audio=audio,
                 speed=arguments.speed,
             )
         )
@@ -326,34 +304,7 @@ def build_app(
 def open_app(
     arguments: Arguments, paragraphs: tuple[str, ...]
 ) -> IO[Result[App, StartupError]]:
-    return io_bind(load_audio_library(), choose_app(arguments, paragraphs))
-
-
-def choose_app(
-    arguments: Arguments, paragraphs: tuple[str, ...]
-) -> Callable[[AudioLibrary | None], IO[Result[App, StartupError]]]:
-    def continue_with(audio: AudioLibrary | None) -> IO[Result[App, StartupError]]:
-        choice = engine_choice(arguments.player, audio is not None)
-        if choice == "missing-miniaudio":
-            error = StartupError(
-                message=(
-                    "t2s: --player miniaudio but the 'miniaudio' package "
-                    "is not installed"
-                ),
-                exit_code=2,
-            )
-            return io_map(print_error(error.message), lambda _: Failure(error))
-        warned = io_pure(None)
-        warned = reduce(
-            lambda pending_effect, warning: io_bind(
-                pending_effect, lambda _: print_error(warning)
-            ),
-            engine_warnings(choice),
-            warned,
-        )
-        return io_bind(warned, lambda _: build_app(arguments, paragraphs, audio))
-
-    return continue_with
+    return build_app(arguments, paragraphs)
 
 
 @final

@@ -10,7 +10,6 @@ from t2s.pure import (
     engine_choice,
     resolve_backend_binary,
     resolve_cache_directory,
-    resolve_play_binary,
     say_command,
 )
 
@@ -28,9 +27,8 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
         ahead=3,
         cache_directory=None,
         cache_limit_megabytes=256.0,
-        play_binary=None,
         gap_milliseconds=0,
-        player="auto",
+        player="mpv",
         speed=1.0,
     )
     overrides = arguments_from_namespace(
@@ -55,12 +53,10 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
                 "/tmp/c",
                 "--cache-limit-mb",
                 "10.5",
-                "--play-bin",
-                "/bin/afplay",
                 "--gap",
                 "150",
                 "--player",
-                "afplay",
+                "test",
                 "--speed",
                 "1.75",
             ]
@@ -77,9 +73,8 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
         ahead=5,
         cache_directory="/tmp/c",
         cache_limit_megabytes=10.5,
-        play_binary="/bin/afplay",
         gap_milliseconds=150,
-        player="afplay",
+        player="test",
         speed=1.75,
     )
 
@@ -98,21 +93,6 @@ def test_resolve_backend_binary_precedence() -> None:
     assert resolve_backend_binary("espeak", None, {}) == "espeak"
 
 
-def test_resolve_play_binary_precedence() -> None:
-    assert (
-        resolve_play_binary("/explicit", {"T2S_PLAY_BIN": "/environment"}, "afplay")
-        == "/explicit"
-    )
-    assert (
-        resolve_play_binary(None, {"T2S_PLAY_BIN": "/environment"}, "afplay")
-        == "/environment"
-    )
-    assert resolve_play_binary(None, {}, "afplay") == "afplay"
-    assert resolve_play_binary(None, {}, "auto") == "afplay"
-    assert resolve_play_binary(None, {}, "ffplay") == "ffplay"
-    assert resolve_play_binary(None, {}, "mpv") == "mpv"
-
-
 def test_resolve_cache_directory_precedence() -> None:
     assert resolve_cache_directory("/c", {}, Path.home()) == Path("/c")
     assert resolve_cache_directory(
@@ -129,29 +109,17 @@ def test_resolve_cache_directory_ignores_relative_xdg_cache_home() -> None:
     )
 
 
-def test_engine_choice_matrix() -> None:
-    assert engine_choice("afplay", True) == "afplay"
-    assert engine_choice("afplay", False) == "afplay"
-    assert engine_choice("ffplay", True) == "ffplay"
-    assert engine_choice("ffplay", False) == "ffplay"
-    assert engine_choice("mpv", True) == "mpv"
-    assert engine_choice("mpv", False) == "mpv"
-    assert engine_choice("test", False) == "test"
-    assert engine_choice("miniaudio", True) == "miniaudio"
-    assert engine_choice("miniaudio", False) == "missing-miniaudio"
-    assert engine_choice("auto", True) == "miniaudio"
-    assert engine_choice("auto", False) == "afplay-fallback"
+def test_engine_choice_maps_every_player_to_mpv() -> None:
+    assert engine_choice("mpv") == "mpv"
+    assert engine_choice("test") == "mpv"
 
 
 def test_baked_gap_milliseconds_follows_engine_and_speed() -> None:
-    assert baked_gap_milliseconds(300, 1.0, "ffplay") == 300
-    assert baked_gap_milliseconds(300, 1.5, "afplay") == 200
     assert baked_gap_milliseconds(300, 1.0, "mpv") == 300
-    assert baked_gap_milliseconds(300, 1.75, "afplay-fallback") == 171
-    assert baked_gap_milliseconds(300, 1.0, "miniaudio") == 0
+    assert baked_gap_milliseconds(300, 1.5, "mpv") == 200
     assert baked_gap_milliseconds(300, 1.0, "test") == 0
-    assert baked_gap_milliseconds(0, 1.0, "ffplay") == 0
-    assert baked_gap_milliseconds(-5, 1.0, "ffplay") == 0
+    assert baked_gap_milliseconds(0, 1.0, "mpv") == 0
+    assert baked_gap_milliseconds(-5, 1.0, "mpv") == 0
 
 
 def test_say_command_translates_options_and_appends_wave_output() -> None:

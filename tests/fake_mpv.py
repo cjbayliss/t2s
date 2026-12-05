@@ -7,6 +7,14 @@ import time
 from typing import TextIO
 
 
+def file_is_corrupt(path: str) -> bool:
+    try:
+        with open(path, "rb") as audio_file:
+            return audio_file.read(4) != b"RIFF"
+    except OSError:
+        return False
+
+
 class Server:
     def __init__(self, socket_path: str) -> None:
         self.lock = threading.Lock()
@@ -16,6 +24,7 @@ class Server:
         self.playing: int | None = None
         self.next_entry_id = 0
         self.append_count = 0
+        self.failing: set[int] = set()
         self.delay = float(os.environ.get("FAKE_MPV_DELAY", "0.05") or 0)
         self.fail_at = os.environ.get("FAKE_MPV_FAIL_AT")
         self.log_path = os.environ.get("FAKE_MPV_LOG")
@@ -47,6 +56,8 @@ class Server:
             self.playlist.append(entry_id)
             self.paths[entry_id] = path
             self.append_count += 1
+            if self.fail_at and self.append_count == int(self.fail_at):
+                self.failing.add(entry_id)
             start = self.playing is None
             if start:
                 self.playing = entry_id
@@ -56,10 +67,19 @@ class Server:
 
     def play(self, entry_id: int) -> None:
         path = self.paths.get(entry_id)
-        if path:
-            self.log(path)
+        if self.delay:
+            time.sleep(self.delay)
         self.broadcast({"event": "start-file", "playlist_entry_id": entry_id})
-        if self.fail_at and self.append_count >= int(self.fail_at):
+        if path is not None and file_is_corrupt(path):
+            self.broadcast(
+                {
+                    "event": "end-file",
+                    "reason": "error",
+                    "playlist_entry_id": entry_id,
+                    "file_error": "unrecognized file format",
+                }
+            )
+        elif entry_id in self.failing:
             self.broadcast(
                 {
                     "event": "end-file",
@@ -69,8 +89,8 @@ class Server:
                 }
             )
         else:
-            if self.delay:
-                time.sleep(self.delay)
+            if path:
+                self.log(path)
             self.broadcast(
                 {
                     "event": "end-file",
