@@ -1,12 +1,9 @@
-import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
-from subprocess import CompletedProcess
 from types import UnionType
 from typing import (
     Any,
-    Final,
     Protocol,
     final,
     get_args,
@@ -29,9 +26,6 @@ from t2s.monads import (
     write_reference,
 )
 
-upsample_resampler_precision: Final = 28
-upsample_resampler_filter_size: Final = 64
-
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -47,8 +41,8 @@ class PhononSettings:
     seed: int = 4242424242424242
     cfg_coef: float | None = None
     eos_threshold: float | None = None
+
     duration_delta: float | None = None
-    sample_rate: int | None = None
 
 
 class PhononSpeechModel(Protocol):
@@ -188,49 +182,6 @@ def make_phonon_plan(settings: PhononSettings) -> IO[PhononPlan]:
     )
 
 
-def run_ffmpeg(
-    path: Path, sample_rate: int, upsampled_path: Path
-) -> CompletedProcess[str]:
-    return subprocess.run(
-        (
-            "ffmpeg",
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            str(path),
-            "-af",
-            f"aresample={sample_rate}:resampler=swr:precision={upsample_resampler_precision}:filter_size={upsample_resampler_filter_size}",
-            "-ar",
-            str(sample_rate),
-            str(upsampled_path),
-        ),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
-
-def resampled_wav(path: Path, sample_rate: int) -> IO[None]:
-    def resampled() -> None:
-        upsampled_path = path.with_name(f"{path.stem}.resample-{sample_rate}.wav")
-        try:
-            completed = run_ffmpeg(path, sample_rate, upsampled_path)
-        except OSError as error:
-            raise PhononSynthesisError(
-                f"ffmpeg could not resample to {sample_rate} Hz: {error}"
-            ) from error
-        if completed.returncode != 0 or not upsampled_path.exists():
-            upsampled_path.unlink(missing_ok=True)
-            raise PhononSynthesisError(
-                f"ffmpeg could not resample to {sample_rate} Hz: "
-                f"{completed.stderr.strip()}"
-            )
-        upsampled_path.replace(path)
-
-    return io(resampled)
-
-
 def phonon_render(plan: PhononPlan, text: str, path: Path) -> IO[None]:
     def rendered() -> None:
         model = io_run(read_reference(plan.model))
@@ -241,7 +192,5 @@ def phonon_render(plan: PhononPlan, text: str, path: Path) -> IO[None]:
             model.save(str(path), text, voice=plan.settings.voice)
         except Exception as error:
             raise PhononSynthesisError(f"{type(error).__name__}: {error}") from error
-        if plan.settings.sample_rate is not None:
-            io_run(resampled_wav(path, plan.settings.sample_rate))
 
     return io(rendered)

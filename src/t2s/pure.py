@@ -38,7 +38,7 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-spoken_ellipsis: Final = "ellipsis"
+spoken_ellipsis: Final = "-"
 ellipsis_only_pattern: Final = re.compile(r"(?:\.{2,}|…|\s)+")
 
 

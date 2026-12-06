@@ -30,8 +30,6 @@ uv tool install git+https://github.com/cjbayliss/t2s --with ptts
 - [`uv`](https://docs.astral.sh/uv/) for installation and development
 - `mpv`
 - Optional: the `ptts` Python package for the optional Phonon backend
-- Optional: `ffmpeg` on `PATH` for Phonon's `-O sample_rate=...`
-  upsampling
 - Optional: the `kokoro-tts` CLI for the optional Kokoro backend
   (`uv tool install kokoro-tts`)
 - Optional (if using the say backend): macOS
