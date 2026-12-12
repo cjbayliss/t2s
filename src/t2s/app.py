@@ -20,6 +20,7 @@ from t2s.engines import (
     engine_play,
     engine_prime,
     engine_reset,
+    engine_restart,
     engine_stalled,
     engine_stop_stream,
     make_engine,
@@ -56,6 +57,7 @@ from t2s.pure import (
     Note,
     PlayOutcome,
     ResetDevice,
+    RestartPlayer,
     StopStream,
     SyncTo,
     TryPlay,
@@ -335,6 +337,8 @@ def perform(app: App, state: AppState, effect: Effect) -> IO[tuple[AppState, Eff
             return io_map(engine_stop_stream(app.engine), lambda _: (state, ()))
         case ResetDevice():
             return io_map(engine_reset(app.engine), lambda _: (state, ()))
+        case RestartPlayer():
+            return io_map(engine_restart(app.engine), lambda _: (state, ()))
         case ClearFailure(index):
             return io_map(
                 clear_failure(app.synthesis_worker, index), lambda _: (state, ())

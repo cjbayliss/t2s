@@ -4,6 +4,7 @@ from t2s.pure import (
     ClearFailure,
     Note,
     PlayMode,
+    RestartPlayer,
     StopStream,
     StreamChained,
     StreamCrashed,
@@ -98,6 +99,20 @@ def test_n_advances_via_tryplay() -> None:
 def test_p_rewinds() -> None:
     _, effects = handle_key(state(index=2, paragraph_count=3, mode="playing"), "p")
     assert effects == (TryPlay(1),)
+
+
+def test_r_restarts_player_at_current_engine_paragraph() -> None:
+    next_state, effects = handle_key(
+        state(index=0, paragraph_count=3, mode="playing"), "r", engine_index=1
+    )
+    assert next_state == state(index=0, paragraph_count=3, mode="playing")
+    assert effects == (RestartPlayer(), TryPlay(1, "restarted"))
+
+
+def test_r_while_not_playing_is_ignored() -> None:
+    next_state, effects = handle_key(state(mode="paused"), "r", engine_index=0)
+    assert next_state == state(mode="paused")
+    assert effects == ()
 
 
 def test_n_at_last_paragraph_reports_the_edge() -> None:

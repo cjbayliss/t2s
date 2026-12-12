@@ -489,6 +489,32 @@ def mpv_engine_stop_stream(engine: MpvEngine) -> IO[None]:
     return io(stopped)
 
 
+def mpv_engine_restart(engine: MpvEngine) -> IO[None]:
+    def restarted() -> None:
+        state = io_run(read_reference(engine.state))
+        process = state.process
+        if process is not None and process.poll() is None:
+            io_run(
+                modify_reference(
+                    engine.state, lambda current: replace(current, pending=())
+                )
+            )
+            if state.command_connection is not None:
+                send_ipc_command(state.command_connection, ("quit",))
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        discard_mpv_process(engine)
+
+    return io(restarted)
+
+
 def mpv_engine_current_index(engine: MpvEngine) -> IO[int | None]:
     def queried() -> int | None:
         state = io_run(read_reference(engine.state))

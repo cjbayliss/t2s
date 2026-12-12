@@ -29,6 +29,7 @@ from t2s.mpv import (
     mpv_engine_current_index,
     mpv_engine_play,
     mpv_engine_prime,
+    mpv_engine_restart,
     mpv_engine_stop_stream,
 )
 from t2s.pure import (
@@ -423,6 +424,14 @@ def engine_reset(engine: Engine) -> IO[None]:
             return io_pure(None)
         case MpvEngine():
             return mpv_engine_stop_stream(engine)
+
+
+def engine_restart(engine: Engine) -> IO[None]:
+    match engine:
+        case StreamEngine():
+            return stream_engine_stop_stream(engine)
+        case MpvEngine():
+            return mpv_engine_restart(engine)
 
 
 def engine_close(engine: Engine) -> IO[None]:

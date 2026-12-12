@@ -401,7 +401,22 @@ class ResetDevice:
     pass
 
 
-type Effect = TryPlay | StopStream | ClearFailure | SyncTo | Note | Warn | ResetDevice
+@final
+@dataclass(frozen=True, slots=True)
+class RestartPlayer:
+    pass
+
+
+type Effect = (
+    TryPlay
+    | StopStream
+    | ClearFailure
+    | SyncTo
+    | Note
+    | Warn
+    | ResetDevice
+    | RestartPlayer
+)
 type Effects = tuple[Effect, ...]
 
 
@@ -440,6 +455,9 @@ def handle_key(
                 edge = "last" if delta > 0 else "first"
                 return state, (Note(f"already at {edge} paragraph"),)
             return state, (TryPlay(target),)
+        case "r" | "R" if state.mode == "playing":
+            target = engine_index if engine_index is not None else state.index
+            return state, (RestartPlayer(), TryPlay(target, "restarted"))
         case _:
             return state, ()
 

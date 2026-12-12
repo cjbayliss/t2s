@@ -1,6 +1,7 @@
 import os
 import queue
 import socket
+import stat
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -28,18 +29,27 @@ def socket_path() -> Path:
 
 def start_server() -> DaemonServer:
     path = socket_path()
-    if path.exists():
+    try:
+        path_status = path.lstat()
+    except FileNotFoundError:
+        path_status = None
+    if path_status is not None:
+        if not stat.S_ISSOCK(path_status.st_mode):
+            raise OSError(f"refusing to replace non-socket path {path}")
         probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             probe.connect(str(path))
-        except OSError:
+        except ConnectionRefusedError:
             path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
         else:
             raise OSError(f"a t2s daemon is already listening at {path}")
         finally:
             probe.close()
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(str(path))
+    path.chmod(0o600)
     listener.listen()
     requests: queue.Queue[str] = queue.Queue()
     threading.Thread(
