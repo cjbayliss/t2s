@@ -1,9 +1,10 @@
+import queue
 from pathlib import Path
 
 import pytest
 
 from t2s.app import Arguments, arguments_from_namespace
-from t2s.cli import build_parser, prepare_app
+from t2s.cli import build_parser, prepare_app, queued_paragraphs
 from t2s.monads import Failure, io_run
 from t2s.pure import (
     baked_gap_milliseconds,
@@ -76,6 +77,31 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
         gap_milliseconds=150,
         player="test",
         speed=1.75,
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "daemon", "client"),
+    [
+        ("-d", True, False),
+        ("--daemon", True, False),
+        ("-c", False, True),
+        ("--client", False, True),
+    ],
+)
+def test_daemon_mode_options(option: str, daemon: bool, client: bool) -> None:
+    arguments = arguments_from_namespace(build_parser().parse_args([option]))
+    assert (arguments.daemon, arguments.client) == (daemon, client)
+
+
+def test_daemon_batches_queued_documents_as_paragraphs() -> None:
+    requests: queue.Queue[str] = queue.Queue()
+    requests.put("Chapter two.\n\nSecond paragraph.")
+    requests.put("Chapter three.")
+    assert queued_paragraphs(requests, None) == (
+        "Chapter two.",
+        "Second paragraph.",
+        "Chapter three.",
     )
 
 

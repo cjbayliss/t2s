@@ -108,11 +108,15 @@ class Arguments:
     gap_milliseconds: int
     player: str
     speed: float
+    daemon: bool = False
+    client: bool = False
 
 
 def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Arguments:
     return Arguments(
         file=namespace_arguments.file,
+        daemon=namespace_arguments.daemon,
+        client=namespace_arguments.client,
         backend=namespace_arguments.backend,
         backend_options=tuple(namespace_arguments.backend_options or ()),
         backend_binary=namespace_arguments.backend_binary,
@@ -425,7 +429,28 @@ def sync_to(app: App, index: int) -> IO[None]:
 
 
 def run(app: App) -> IO[int]:
-    def played() -> int:
+    return io_map(run_session(app), lambda result: result[0])
+
+
+def restore_key_source(key_source: KeySource | None) -> IO[None]:
+    def restored() -> None:
+        if key_source is None:
+            return
+        with contextlib.suppress(termios.error):
+            termios.tcsetattr(
+                key_source.file_descriptor,
+                termios.TCSADRAIN,
+                list(key_source.restore),
+            )
+        if key_source.close_file_descriptor:
+            with contextlib.suppress(OSError):
+                os.close(key_source.file_descriptor)
+
+    return io(restored)
+
+
+def run_session(app: App) -> IO[tuple[int, bool]]:
+    def played() -> tuple[int, bool]:
         state = AppState(
             index=app.start_index,
             paragraph_count=len(app.paragraphs),
@@ -449,27 +474,13 @@ def run(app: App) -> IO[int]:
             if app.use_ansi:
                 sys.stdout.write("\x1b[0m\x1b[?25h")
                 sys.stdout.flush()
-        return code
+        return code, state.quit_requested or code == 130
 
     return io(played)
 
 
 def restore_terminal(app: App) -> IO[None]:
-    def restored() -> None:
-        key_source = app.key_source
-        if key_source is None:
-            return
-        with contextlib.suppress(termios.error):
-            termios.tcsetattr(
-                key_source.file_descriptor,
-                termios.TCSADRAIN,
-                list(key_source.restore),
-            )
-        if key_source.close_file_descriptor:
-            with contextlib.suppress(OSError):
-                os.close(key_source.file_descriptor)
-
-    return io(restored)
+    return restore_key_source(app.key_source)
 
 
 def tick(app: App, state: AppState) -> IO[AppState]:

@@ -1,6 +1,10 @@
 import argparse
+import os
+import queue
+import select
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Final
@@ -10,8 +14,12 @@ from t2s.app import (
     Arguments,
     arguments_from_namespace,
     open_app,
+    open_key_source,
+    restore_key_source,
     run,
+    run_session,
 )
+from t2s.daemon import DaemonServer, send_request, start_server, stop_server
 from t2s.effects import print_error
 from t2s.errors import StartupError
 from t2s.monads import (
@@ -44,6 +52,16 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default="-",
         help="text file to read ('-' or omitted: standard input)",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "-d", "--daemon", action="store_true", help="stay available to receive text"
+    )
+    mode.add_argument(
+        "-c",
+        "--client",
+        action="store_true",
+        help="queue this file or standard input with a running daemon",
     )
     parser.add_argument(
         "-B",
@@ -167,7 +185,144 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def main_effect(arguments: Arguments) -> IO[int]:
+    if arguments.daemon:
+        return io_bind(
+            read_daemon_document(arguments),
+            lambda document: start_daemon(arguments, document),
+        )
+    if arguments.client:
+        return io_bind(
+            read_document(arguments),
+            lambda document: queue_document(document),
+        )
     return io_bind(read_document(arguments), play_document(arguments))
+
+
+def read_daemon_document(arguments: Arguments) -> IO[Result[str, StartupError]]:
+    return io(
+        lambda: (
+            Success("")
+            if arguments.file == "-" and sys.stdin.isatty()
+            else io_run(read_document(arguments))
+        )
+    )
+
+
+def queue_document(document: Result[str, StartupError]) -> IO[int]:
+    match document:
+        case Failure(error):
+            return report_startup_error(error)
+        case Success(text):
+
+            def queued() -> int:
+                try:
+                    send_request(text)
+                except OSError as exception:
+                    return io_run(
+                        report_startup_error(
+                            StartupError(
+                                message=f"t2s: cannot contact daemon: {exception}",
+                                exit_code=2,
+                            )
+                        )
+                    )
+                return 0
+
+            return io(queued)
+
+
+def start_daemon(arguments: Arguments, document: Result[str, StartupError]) -> IO[int]:
+    match document:
+        case Failure(error):
+            return report_startup_error(error)
+        case Success(text):
+
+            def started() -> int:
+                try:
+                    server = start_server()
+                except OSError as exception:
+                    return io_run(
+                        report_startup_error(
+                            StartupError(
+                                message=f"t2s: cannot start daemon: {exception}",
+                                exit_code=2,
+                            )
+                        )
+                    )
+                try:
+                    return daemon_loop(arguments, server, text)
+                finally:
+                    stop_server(server)
+
+            return io(started)
+
+
+def daemon_loop(arguments: Arguments, server: DaemonServer, first_text: str) -> int:
+    pending_text: str | None = first_text or None
+    start_index = arguments.start
+    exit_code = 0
+    try:
+        while True:
+            if pending_text is None:
+                pending_text = wait_for_daemon_request(server)
+                if pending_text is None:
+                    return exit_code
+                start_index = 1
+            paragraphs = split_paragraphs(pending_text, arguments.split_long)
+            pending_text = None
+            paragraphs = (
+                *paragraphs,
+                *queued_paragraphs(server.requests, arguments.split_long),
+            )
+            app_arguments = replace(arguments, file="-", start=start_index)
+            match io_run(prepare_paragraphs(app_arguments, paragraphs)):
+                case Failure(error):
+                    exit_code = max(exit_code, io_run(report_startup_error(error)))
+                case Success(app):
+                    code, quit_requested = io_run(run_session(app))
+                    if quit_requested:
+                        return 130 if code == 130 else max(exit_code, code)
+                    exit_code = max(exit_code, code)
+    except KeyboardInterrupt:
+        return 130
+
+
+def queued_paragraphs(
+    requests: queue.Queue[str], split_long: int | None
+) -> tuple[str, ...]:
+    paragraphs: tuple[str, ...] = ()
+    while True:
+        try:
+            text = requests.get_nowait()
+        except queue.Empty:
+            return paragraphs
+        paragraphs = (*paragraphs, *split_paragraphs(text, split_long))
+
+
+def wait_for_daemon_request(server: DaemonServer) -> str | None:
+    key_source = io_run(open_key_source())
+    try:
+        while True:
+            try:
+                return server.requests.get_nowait()
+            except queue.Empty:
+                pass
+            if key_source is None:
+                return server.requests.get()
+            try:
+                ready, _, _ = select.select([key_source.file_descriptor], [], [], 0.1)
+            except OSError, ValueError:
+                continue
+            if key_source.file_descriptor not in ready:
+                continue
+            try:
+                keys = os.read(key_source.file_descriptor, 256)
+            except OSError:
+                continue
+            if any(key in keys for key in (b"q", b"Q", b"\x03", b"\x04")):
+                return None
+    finally:
+        io_run(restore_key_source(key_source))
 
 
 def read_document(arguments: Arguments) -> IO[Result[str, StartupError]]:
@@ -218,6 +373,12 @@ def play_document(
 
 def prepare_app(arguments: Arguments, text: str) -> IO[Result[App, StartupError]]:
     paragraphs = split_paragraphs(text, arguments.split_long)
+    return prepare_paragraphs(arguments, paragraphs)
+
+
+def prepare_paragraphs(
+    arguments: Arguments, paragraphs: tuple[str, ...]
+) -> IO[Result[App, StartupError]]:
     if not paragraphs:
         return io_pure(
             Failure(StartupError(message="t2s: input contains no text", exit_code=1))

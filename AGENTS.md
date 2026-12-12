@@ -28,10 +28,10 @@ Write in **functional style with explicit effect tracking**:
 ## Parse, don't validate
 
 - Untrusted input (CLI arguments, environment variables, TOML/JSON
-  files, HTTP responses, cache files, stdin) is **parsed once at the
-  boundary** into types whose construction guarantees the invariants -
-  never checked with a boolean and passed onward in its original wide
-  type.
+  files, HTTP responses, cache files, stdin) is
+  **parsed once at the boundary** into types whose construction
+  guarantees the invariants - never checked with a boolean and passed
+  onward in its original wide type.
 - Downstream functions take the parsed types and never re-check what the
   types already guarantee. A repeated `isinstance`, a duplicated shape
   walk, or a re-validation of data a boundary already parsed is a bug:
@@ -170,10 +170,10 @@ Class extension is banned by policy, in `src` and in `tests` alike:
 never write `class Sub(Base)` and never design a class for others to
 extend. Every concrete class therefore carries `@final` (PEP 591), which
 makes both type checkers reject any future subclass at the inheritance
-site (`mypy`: "Cannot inherit from final class"; `pyright`: "Base class
-... is marked final"). Compose instead of inheriting: wrap, delegate, or
-define a `Protocol` and satisfy it structurally - fakes in the test
-suite implement protocols without inheritance.
+site (`mypy`: "Cannot inherit from final class"; `pyright`: "Base
+class ... is marked final"). Compose instead of inheriting: wrap,
+delegate, or define a `Protocol` and satisfy it structurally - fakes in
+the test suite implement protocols without inheritance.
 
 ```python
 from typing import final

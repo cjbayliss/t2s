@@ -52,7 +52,22 @@ Keys (read from the terminal even when the text arrives on stdin):
 
 - `space` - pause; press again to replay the current paragraph
 - `n` / `p` - skip to the next / previous paragraph
-- `q` or `Ctrl-C` - quit
+- `q`, `Ctrl-C`, or `Ctrl-D` - quit
+
+Run a persistent foreground daemon and queue documents into it from another
+terminal:
+
+```sh
+t2s --daemon
+t2s --client document.txt
+cat another-document.txt | t2s -c
+```
+
+The daemon accepts the regular playback and synthesis options at startup.
+Queued documents are batched into one playback run when available together,
+so `--ahead` can synthesize across their paragraph boundaries. It stays
+available between batches. Press `q`, `Ctrl-C`, or `Ctrl-D` in the daemon's
+terminal to stop it.
 
 More examples:
 

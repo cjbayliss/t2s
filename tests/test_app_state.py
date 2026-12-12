@@ -27,6 +27,7 @@ def state(
     running: bool = True,
     had_errors: bool = False,
     interactive: bool = True,
+    quit_requested: bool = False,
 ) -> AppState:
     return AppState(
         index=index,
@@ -35,6 +36,7 @@ def state(
         running=running,
         had_errors=had_errors,
         interactive=interactive,
+        quit_requested=quit_requested,
     )
 
 
@@ -43,14 +45,19 @@ def test_q_quits_with_position_note() -> None:
         state(index=1, paragraph_count=5, mode="playing"), "q"
     )
     assert next_state == state(
-        index=1, paragraph_count=5, mode="playing", running=False
+        index=1, paragraph_count=5, mode="playing", running=False, quit_requested=True
     )
     assert effects == (Note("stopped at 2/5"),)
 
 
 def test_ctrl_c_quits_like_q() -> None:
     next_state, _ = handle_key(state(mode="playing"), "\x03")
-    assert next_state == state(mode="playing", running=False)
+    assert next_state == state(mode="playing", running=False, quit_requested=True)
+
+
+def test_ctrl_d_quits_like_q() -> None:
+    next_state, _ = handle_key(state(mode="playing"), "\x04")
+    assert next_state == state(mode="playing", running=False, quit_requested=True)
 
 
 def test_space_pauses_a_running_stream() -> None:

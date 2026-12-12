@@ -355,6 +355,7 @@ class AppState:
     running: bool = True
     had_errors: bool = False
     interactive: bool = False
+    quit_requested: bool = False
 
 
 @final
@@ -409,7 +410,11 @@ def handle_key(
 ) -> tuple[AppState, Effects]:
     match key:
         case "q" | "Q" | "\x03":
-            return replace(state, running=False), (
+            return replace(state, running=False, quit_requested=True), (
+                Note(f"stopped at {state.index + 1}/{state.paragraph_count}"),
+            )
+        case "\x04":
+            return replace(state, running=False, quit_requested=True), (
                 Note(f"stopped at {state.index + 1}/{state.paragraph_count}"),
             )
         case " ":
