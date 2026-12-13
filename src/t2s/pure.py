@@ -3,7 +3,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from itertools import accumulate, chain
+from itertools import accumulate, chain, takewhile
 from operator import attrgetter
 from pathlib import Path
 from types import MappingProxyType
@@ -51,9 +51,11 @@ def spoken_paragraph_text(paragraph: str) -> str:
 
 def split_sentences(text: str) -> tuple[str, ...]:
     return tuple(
-        m.group(0).strip()
-        for m in re.finditer(r"[^.!?…]*[.!?…]+[\"'”’)\]]*(?:\s+|$)|[^.!?…]+$", text)
-        if m.group(0).strip()
+        sentence_match.group(0).strip()
+        for sentence_match in re.finditer(
+            r"[^.!?…]*[.!?…]+[\"'”’)\]]*(?:\s+|$)|[^.!?…]+$", text
+        )
+        if sentence_match.group(0).strip()
     )
 
 
@@ -140,16 +142,13 @@ def _sequence_length(lead: int) -> int:
 
 
 def split_partial(blob: bytes) -> tuple[bytes, bytes]:
-    index = len(blob)
-    while index > 0 and len(blob) - index < 3 and _is_continuation(blob[index - 1]):
-        index -= 1
-    if index == 0:
+    trailing = len(tuple(takewhile(_is_continuation, blob[:-4:-1])))
+    lead_start = len(blob) - trailing - 1
+    if lead_start < 0:
         return blob, b""
-    start = index - 1
-    want = _sequence_length(blob[start])
-    if want == 0 or len(blob) - start >= want:
-        return blob, b""
-    return blob[:start], blob[start:]
+    want = _sequence_length(blob[lead_start])
+    incomplete = want > 0 and trailing + 1 < want
+    return (blob[:lead_start], blob[lead_start:]) if incomplete else (blob, b"")
 
 
 def decode_chunk(pending: bytes, data: bytes) -> tuple[str, bytes]:
@@ -505,11 +504,14 @@ def handle_engine_event(
 def apply_play_outcome(
     state: AppState, index: int, outcome: PlayOutcome
 ) -> tuple[AppState, Effects]:
-    if outcome == "playing":
-        return replace(state, index=index, mode="playing"), ()
-    if outcome == "paused":
-        return replace(state, index=index, mode="paused", had_errors=True), ()
-    return advance(replace(state, index=index, mode="stopped", had_errors=True))
+    committed = replace(state, index=index)
+    match outcome:
+        case "playing":
+            return replace(committed, mode="playing"), ()
+        case "paused":
+            return replace(committed, mode="paused", had_errors=True), ()
+        case "failed":
+            return advance(replace(committed, mode="stopped", had_errors=True))
 
 
 def advance(state: AppState, *, after_error: bool = False) -> tuple[AppState, Effects]:
@@ -541,9 +543,11 @@ def say_command(
 
 
 def done_message(count: int, had_errors: bool) -> str:
-    if had_errors:
-        return "done (with errors)"
-    return f"done - {count} paragraph{'s' if count != 1 else ''}"
+    return (
+        "done (with errors)"
+        if had_errors
+        else f"done - {count} paragraph{'s' if count != 1 else ''}"
+    )
 
 
 def collapsed_detail(text: str) -> str:

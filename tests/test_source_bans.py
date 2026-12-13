@@ -49,8 +49,10 @@ def sources() -> list[Path]:
 )
 def test_no_docstrings_or_comments(path: Path) -> None:
     source = path.read_text(encoding="utf-8")
-    sites = [f"docstring at line {n}" for n in docstring_lines(source)]
-    sites += [f"comment at line {n}" for n in comment_lines(source)]
+    sites = [
+        f"docstring at line {line_number}" for line_number in docstring_lines(source)
+    ]
+    sites += [f"comment at line {line_number}" for line_number in comment_lines(source)]
     assert sites == [], f"{path}: {'; '.join(sites)}"
 
 

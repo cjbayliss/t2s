@@ -16,6 +16,7 @@ from t2s.monads import (
     io_bind,
     io_map,
     io_pure,
+    io_result_bind,
 )
 from t2s.phonon import parse_field_value
 
@@ -185,19 +186,15 @@ def ensure_kokoro_files(
         Path(settings.voices) if settings.voices else data_directory / voices_file_name
     )
 
-    def continued_model(
-        model_result: Result[Path, StartupError],
-    ) -> IO[Result[KokoroFiles, StartupError]]:
-        match model_result:
-            case Failure(error):
-                return io_pure(Failure(error))
-            case Success(model_file):
-                return io_map(
-                    ensured_kokoro_file(voices_path, voices_url, "voices"),
-                    lambda voices_result: kokoro_files_from(model_file, voices_result),
-                )
+    def with_voices(model_file: Path) -> IO[Result[KokoroFiles, StartupError]]:
+        return io_map(
+            ensured_kokoro_file(voices_path, voices_url, "voices"),
+            lambda voices_result: kokoro_files_from(model_file, voices_result),
+        )
 
-    return io_bind(ensured_kokoro_file(model_path, model_url, "model"), continued_model)
+    return io_result_bind(
+        ensured_kokoro_file(model_path, model_url, "model"), with_voices
+    )
 
 
 def kokoro_command(

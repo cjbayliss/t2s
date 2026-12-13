@@ -8,10 +8,17 @@ import termios
 import tty
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import reduce
 from pathlib import Path
 from typing import Final, Literal, final
 
-from t2s.effects import path_exists, print_error, print_line
+from t2s.effects import (
+    home_directory,
+    path_exists,
+    print_error,
+    print_line,
+    standard_output_is_terminal,
+)
 from t2s.engines import (
     Engine,
     default_data_format,
@@ -44,6 +51,7 @@ from t2s.monads import (
     io_bind,
     io_map,
     io_pure,
+    io_result_bind,
     io_run,
     make_reference,
     read_reference,
@@ -101,6 +109,8 @@ from t2s.synthesis import (
 )
 
 playback_stall_timeout_seconds: Final = 2.0
+minimum_speed: Final = 0.5
+maximum_speed: Final = 3.0
 
 
 @final
@@ -140,7 +150,9 @@ type RunMode = Literal["foreground", "daemon", "client"]
 type Backend = Literal["say", "phonon", "kokoro"]
 
 
-def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Arguments:
+def arguments_from_namespace(
+    namespace_arguments: argparse.Namespace,
+) -> Result[Arguments, StartupError]:
     backend_options = namespace_arguments.backend_options
     run_mode: RunMode = (
         "daemon"
@@ -149,7 +161,7 @@ def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Argumen
         if namespace_arguments.client
         else "foreground"
     )
-    return Arguments(
+    arguments = Arguments(
         file=namespace_arguments.file,
         run_mode=run_mode,
         backend=backend_from_namespace(namespace_arguments.backend),
@@ -170,6 +182,31 @@ def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Argumen
         gap_milliseconds=namespace_arguments.gap,
         player=player_from_namespace(namespace_arguments.player),
         speed=namespace_arguments.speed,
+    )
+    match arguments:
+        case Arguments(speed=speed) if not minimum_speed <= speed <= maximum_speed:
+            return Failure(speed_out_of_range(speed))
+        case Arguments(ahead=ahead) if ahead < 0:
+            return Failure(count_out_of_range("--ahead", ahead))
+        case Arguments(gap_milliseconds=gap) if gap < 0:
+            return Failure(count_out_of_range("--gap", gap))
+        case _:
+            return Success(arguments)
+
+
+def speed_out_of_range(speed: float) -> StartupError:
+    return StartupError(
+        message=(
+            f"t2s: --speed {speed} is out of range ({minimum_speed} to {maximum_speed})"
+        ),
+        exit_code=2,
+    )
+
+
+def count_out_of_range(option: str, count: int) -> StartupError:
+    return StartupError(
+        message=f"t2s: {option} {count} is out of range (must be 0 or more)",
+        exit_code=2,
     )
 
 
@@ -195,32 +232,34 @@ class KeyReadFailed:
 
 
 def open_key_source() -> IO[KeySource | None]:
-    def opened() -> KeySource | None:
-        if sys.stdin.isatty():
-            file_descriptor = sys.stdin.fileno()
-            close_file_descriptor = False
-        else:
+    def acquired(pending: Reference[bytes]) -> IO[KeySource | None]:
+        def opened() -> KeySource | None:
+            if sys.stdin.isatty():
+                file_descriptor = sys.stdin.fileno()
+                close_file_descriptor = False
+            else:
+                try:
+                    file_descriptor = os.open("/dev/tty", os.O_RDONLY)
+                except OSError:
+                    return None
+                close_file_descriptor = True
             try:
-                file_descriptor = os.open("/dev/tty", os.O_RDONLY)
-            except OSError:
+                restore = tuple(termios.tcgetattr(file_descriptor))
+                tty.setcbreak(file_descriptor)
+            except termios.error:
+                if close_file_descriptor:
+                    os.close(file_descriptor)
                 return None
-            close_file_descriptor = True
-        try:
-            restore = tuple(termios.tcgetattr(file_descriptor))
-            tty.setcbreak(file_descriptor)
-        except termios.error:
-            if close_file_descriptor:
-                os.close(file_descriptor)
-            return None
-        pending = io_run(make_reference(b""))
-        return KeySource(
-            file_descriptor=file_descriptor,
-            restore=restore,
-            close_file_descriptor=close_file_descriptor,
-            pending=pending,
-        )
+            return KeySource(
+                file_descriptor=file_descriptor,
+                restore=restore,
+                close_file_descriptor=close_file_descriptor,
+                pending=pending,
+            )
 
-    return io(opened)
+        return io(opened)
+
+    return io_bind(make_reference(b""), acquired)
 
 
 type StartupPlan = tuple[SynthesisPlan, tuple[str, ...]]
@@ -229,50 +268,40 @@ type StartupPlan = tuple[SynthesisPlan, tuple[str, ...]]
 def synthesis_startup(
     arguments: Arguments, environment: Mapping[str, str]
 ) -> IO[Result[StartupPlan, StartupError]]:
-    def planned() -> Result[StartupPlan, StartupError]:
-        match arguments.backend:
-            case "say":
-                backend_binary = resolve_backend_binary(
-                    arguments.backend, arguments.backend_binary, environment
-                )
-                return io_run(
-                    io_map(
-                        default_data_format(),
-                        say_startup_plan(arguments, backend_binary),
+    match arguments.backend:
+        case "say":
+            backend_binary = resolve_backend_binary(
+                arguments.backend, arguments.backend_binary, environment
+            )
+            return io_map(
+                default_data_format(), say_startup_plan(arguments, backend_binary)
+            )
+        case "phonon" if arguments.backend_binary is not None:
+            return io_pure(
+                Failure(
+                    StartupError(
+                        message=(
+                            "t2s: --backend-bin does not apply to the phonon backend"
+                        ),
+                        exit_code=2,
                     )
                 )
-            case "phonon":
-                if arguments.backend_binary is not None:
-                    return Failure(
-                        StartupError(
-                            message=(
-                                "t2s: --backend-bin does not apply"
-                                " to the phonon backend"
-                            ),
-                            exit_code=2,
-                        )
-                    )
-                return io_run(
-                    result_bind_io(
-                        parse_phonon_settings(arguments.backend_options),
-                        phonon_startup_plan(arguments),
-                    )
-                )
-            case "kokoro":
-                backend_binary = resolve_backend_binary(
-                    arguments.backend, arguments.backend_binary, environment
-                )
-                match parse_kokoro_settings(arguments.backend_options):
-                    case Failure(error):
-                        return Failure(error)
-                    case Success(kokoro_settings):
-                        return io_run(
-                            kokoro_startup_plan(
-                                arguments, backend_binary, environment, kokoro_settings
-                            )
-                        )
-
-    return io(planned)
+            )
+        case "phonon":
+            return result_bind_io(
+                parse_phonon_settings(arguments.backend_options),
+                phonon_startup_plan(arguments),
+            )
+        case "kokoro":
+            backend_binary = resolve_backend_binary(
+                arguments.backend, arguments.backend_binary, environment
+            )
+            return io_result_bind(
+                io_pure(parse_kokoro_settings(arguments.backend_options)),
+                lambda kokoro_settings: kokoro_startup_plan(
+                    arguments, backend_binary, environment, kokoro_settings
+                ),
+            )
 
 
 def say_startup_plan(
@@ -305,9 +334,20 @@ def kokoro_startup_plan(
     environment: Mapping[str, str],
     kokoro_settings: KokoroSettings,
 ) -> IO[Result[StartupPlan, StartupError]]:
-    data_directory = resolve_kokoro_data_directory(environment, Path.home())
+    def with_data_directory(home: Path) -> IO[Result[StartupPlan, StartupError]]:
+        data_directory = resolve_kokoro_data_directory(environment, home)
+        return io_map(
+            ensure_kokoro_files(kokoro_settings, data_directory),
+            planned_kokoro_startup(arguments, backend_binary, kokoro_settings),
+        )
 
-    def continue_with_files(
+    return io_bind(home_directory(), with_data_directory)
+
+
+def planned_kokoro_startup(
+    arguments: Arguments, backend_binary: str, kokoro_settings: KokoroSettings
+) -> Callable[[Result[KokoroFiles, StartupError]], Result[StartupPlan, StartupError]]:
+    def planned(
         files: Result[KokoroFiles, StartupError],
     ) -> Result[StartupPlan, StartupError]:
         match files:
@@ -330,35 +370,26 @@ def kokoro_startup_plan(
                     )
                 )
 
-    return io_map(
-        ensure_kokoro_files(kokoro_settings, data_directory), continue_with_files
-    )
+    return planned
 
 
 def build_app(
     arguments: Arguments, paragraphs: tuple[str, ...]
 ) -> IO[Result[App, StartupError]]:
-    def prepared() -> Result[StartupPlan, StartupError]:
-        return io_run(synthesis_startup(arguments, os.environ))
+    def built(started: StartupPlan) -> IO[Result[App, StartupError]]:
+        synthesis_plan, backend_key_material = started
+        return built_app(arguments, paragraphs, synthesis_plan, backend_key_material)
 
-    return io_bind(
-        io(prepared),
-        lambda started: assembled_app(arguments, paragraphs, started),
-    )
+    return io_result_bind(synthesis_startup(arguments, os.environ), built)
 
 
-def assembled_app(
-    arguments: Arguments,
-    paragraphs: tuple[str, ...],
-    started: Result[StartupPlan, StartupError],
-) -> IO[Result[App, StartupError]]:
-    match started:
-        case Failure(error):
-            return io_pure(Failure(error))
-        case Success((synthesis_plan, backend_key_material)):
-            return built_app(
-                arguments, paragraphs, synthesis_plan, backend_key_material
-            )
+@final
+@dataclass(frozen=True, slots=True)
+class AppResources:
+    synthesis_worker: SynthesisWorker
+    engine: Engine
+    key_source: KeySource | None
+    output_is_terminal: bool
 
 
 def built_app(
@@ -367,25 +398,72 @@ def built_app(
     synthesis_plan: SynthesisPlan,
     backend_key_material: tuple[str, ...],
 ) -> IO[Result[App, StartupError]]:
-    def built() -> Result[App, StartupError]:
-        choice = engine_choice(arguments.player)
-        gap_milliseconds = baked_gap_milliseconds(
-            arguments.gap_milliseconds, arguments.speed, choice
+    return io_map(
+        opened_resources(arguments, paragraphs, synthesis_plan, backend_key_material),
+        lambda resources: opened_app(arguments, paragraphs, resources),
+    )
+
+
+def opened_app(
+    arguments: Arguments, paragraphs: tuple[str, ...], resources: AppResources
+) -> Result[App, StartupError]:
+    return Success(
+        App(
+            paragraphs=paragraphs,
+            start_index=arguments.start - 1,
+            width=arguments.width,
+            use_ansi=resources.output_is_terminal,
+            key_source=resources.key_source,
+            synthesis_worker=resources.synthesis_worker,
+            engine=resources.engine,
         )
-        key_material = (
-            (*backend_key_material, f"gap={gap_milliseconds}")
-            if gap_milliseconds > 0
-            else backend_key_material
+    )
+
+
+def opened_resources(
+    arguments: Arguments,
+    paragraphs: tuple[str, ...],
+    synthesis_plan: SynthesisPlan,
+    backend_key_material: tuple[str, ...],
+) -> IO[AppResources]:
+    gap_milliseconds = baked_gap_milliseconds(
+        arguments.gap_milliseconds, arguments.speed, engine_choice(arguments.player)
+    )
+    key_material = (
+        (*backend_key_material, f"gap={gap_milliseconds}")
+        if gap_milliseconds > 0
+        else backend_key_material
+    )
+    cache_keys = tuple(cache_key(key_material, paragraph) for paragraph in paragraphs)
+
+    def with_engine(synthesis_worker: SynthesisWorker) -> IO[AppResources]:
+        def with_key_source(engine: Engine) -> IO[AppResources]:
+            def with_terminal(key_source: KeySource | None) -> IO[AppResources]:
+                return io_map(
+                    standard_output_is_terminal(),
+                    lambda output_is_terminal: AppResources(
+                        synthesis_worker=synthesis_worker,
+                        engine=engine,
+                        key_source=key_source,
+                        output_is_terminal=output_is_terminal,
+                    ),
+                )
+
+            return io_bind(open_key_source(), with_terminal)
+
+        return io_bind(
+            make_engine(
+                arguments.player,
+                ("mpv",),
+                arguments.gap_milliseconds,
+                os.environ,
+                speed=arguments.speed,
+            ),
+            with_key_source,
         )
-        cache_keys = tuple(
-            cache_key(key_material, paragraph) for paragraph in paragraphs
-        )
-        cache_directory = resolve_cache_directory(
-            arguments.cache_directory, os.environ, Path.home()
-        )
-        cache_directory.mkdir(parents=True, exist_ok=True)
-        io_run(prune_cache(cache_directory, arguments.cache_limit_megabytes))
-        synthesis_worker = io_run(
+
+    def with_worker(cache_directory: Path) -> IO[AppResources]:
+        return io_bind(
             make_worker(
                 paragraphs,
                 cache_keys,
@@ -393,30 +471,27 @@ def built_app(
                 synthesis_plan,
                 ahead=arguments.ahead,
                 gap_milliseconds=gap_milliseconds,
-            )
-        )
-        engine = io_run(
-            make_engine(
-                arguments.player,
-                ("mpv",),
-                arguments.gap_milliseconds,
-                os.environ,
-                speed=arguments.speed,
-            )
-        )
-        return Success(
-            App(
-                paragraphs=paragraphs,
-                start_index=arguments.start - 1,
-                width=arguments.width,
-                use_ansi=sys.stdout.isatty(),
-                key_source=io_run(open_key_source()),
-                synthesis_worker=synthesis_worker,
-                engine=engine,
-            )
+            ),
+            with_engine,
         )
 
-    return io(built)
+    def with_pruned_cache(home: Path) -> IO[AppResources]:
+        cache_directory = resolve_cache_directory(
+            arguments.cache_directory, os.environ, home
+        )
+        return io_bind(
+            pruned_cache(cache_directory, arguments.cache_limit_megabytes),
+            lambda _: with_worker(cache_directory),
+        )
+
+    return io_bind(home_directory(), with_pruned_cache)
+
+
+def pruned_cache(cache_directory: Path, limit_megabytes: float) -> IO[None]:
+    def created() -> None:
+        cache_directory.mkdir(parents=True, exist_ok=True)
+
+    return io_bind(io(created), lambda _: prune_cache(cache_directory, limit_megabytes))
 
 
 def open_app(
@@ -600,30 +675,37 @@ def restore_terminal(app: App) -> IO[None]:
 
 
 def tick(app: App, state: AppState) -> IO[AppState]:
-    def ticked() -> AppState:
-        polled = io_run(poll_keys(app, state))
-        drained = io_run(drain_events(app, polled))
-        return io_run(restart_if_stalled(app, drained))
+    def drained(polled: AppState) -> IO[AppState]:
+        return io_bind(
+            drain_events(app, polled), lambda drained: restart_if_stalled(app, drained)
+        )
 
-    return io(ticked)
+    return io_bind(poll_keys(app, state), drained)
 
 
 def restart_if_stalled(app: App, state: AppState) -> IO[AppState]:
-    def restarted() -> AppState:
-        if state.mode != "playing":
-            return state
-        if not io_run(engine_stalled(app.engine, app.stall_timeout_seconds)):
-            return state
-        index = io_run(engine_current_index(app.engine))
-        target = index if index is not None else state.index
-        effects: Effects = (
+    def confirmed(stalled: bool) -> IO[AppState]:
+        return recover_from_stall(app, state) if stalled else io_pure(state)
+
+    match state.mode:
+        case "playing":
+            return io_bind(
+                engine_stalled(app.engine, app.stall_timeout_seconds), confirmed
+            )
+        case _:
+            return io_pure(state)
+
+
+def recover_from_stall(app: App, state: AppState) -> IO[AppState]:
+    def restarted(index: int | None) -> IO[AppState]:
+        effects = (
             Warn("! playback stalled - restarting the audio device"),
             ResetDevice(),
-            TryPlay(target, "restarted"),
+            TryPlay(index if index is not None else state.index, "restarted"),
         )
-        return io_run(interpret(app, replace(state, had_errors=True), effects))
+        return interpret(app, replace(state, had_errors=True), effects)
 
-    return io(restarted)
+    return io_bind(engine_current_index(app.engine), restarted)
 
 
 def wait_for_key(app: App) -> IO[bool | KeySelectionFailed]:
@@ -700,15 +782,18 @@ def decode_pending(
 
 
 def interpret_keys(app: App, state: AppState, keys: tuple[str, ...]) -> IO[AppState]:
-    def handled() -> AppState:
-        current = state
-        for key in keys:
-            engine_index = io_run(engine_current_index(app.engine))
-            next_state, effects = handle_key(current, key, engine_index)
-            current = io_run(interpret(app, next_state, effects))
-        return current
+    def interpreted(current: IO[AppState], key: str) -> IO[AppState]:
+        return io_bind(current, lambda pending: interpret_key(app, pending, key))
 
-    return io(handled)
+    return reduce(interpreted, keys, io_pure(state))
+
+
+def interpret_key(app: App, state: AppState, key: str) -> IO[AppState]:
+    def handled(engine_index: int | None) -> IO[AppState]:
+        next_state, effects = handle_key(state, key, engine_index)
+        return interpret(app, next_state, effects)
+
+    return io_bind(engine_current_index(app.engine), handled)
 
 
 def next_event(app: App) -> IO[EngineEvent | None]:
@@ -736,10 +821,8 @@ def drain_events(app: App, state: AppState) -> IO[AppState]:
 
 
 def show_paragraph(app: App, index: int, note_text: str | None = None) -> IO[None]:
-    header = f"- {index + 1}/{len(app.paragraphs)}"
-    if note_text:
-        header += f" {note_text}"
-    header += " -"
+    counter = f"{index + 1}/{len(app.paragraphs)}"
+    header = f"- {counter} {note_text} -" if note_text else f"- {counter} -"
     lines = tuple(line for line, _ in wrap_offsets(app.paragraphs[index], app.width))
     return print_line("\n".join((dim(app, header), *lines)))
 

@@ -73,14 +73,17 @@ def test_evictions_take_the_oldest_prefix_until_under_budget(
     evicted = evictions(files, float(limit))
     ordered = sorted(files, key=attrgetter("mtime"))
     evicted_count = len(evicted)
-    assert evicted == tuple(f.path for f in ordered[:evicted_count])
-    total = sum(f.size for f in files)
-    remaining = total - sum(f.size for f in ordered[:evicted_count])
+    assert evicted == tuple(cache_file.path for cache_file in ordered[:evicted_count])
+    total = sum(cache_file.size for cache_file in files)
+    remaining = total - sum(cache_file.size for cache_file in ordered[:evicted_count])
     assert remaining <= limit
     if total <= limit:
         assert evicted_count == 0
     if evicted_count > 0:
-        assert total - sum(f.size for f in ordered[: evicted_count - 1]) > limit
+        assert (
+            total - sum(cache_file.size for cache_file in ordered[: evicted_count - 1])
+            > limit
+        )
 
 
 @settings(max_examples=25)

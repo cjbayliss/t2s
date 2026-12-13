@@ -1,4 +1,5 @@
 import argparse
+import functools
 import os
 import queue
 import select
@@ -7,7 +8,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
-from typing import Final
 
 from t2s.app import (
     App,
@@ -20,7 +20,7 @@ from t2s.app import (
     run_session,
 )
 from t2s.daemon import DaemonServer, send_request, start_server, stop_server
-from t2s.effects import print_error
+from t2s.effects import print_error, standard_input_is_terminal
 from t2s.errors import (
     DaemonAlreadyListening,
     DaemonFailure,
@@ -42,9 +42,6 @@ from t2s.monads import (
     io_run,
 )
 from t2s.pure import split_paragraphs
-
-minimum_speed: Final = 0.5
-maximum_speed: Final = 3.0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -182,13 +179,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    arguments = arguments_from_namespace(build_parser().parse_args(argv))
     try:
-        return io_run(main_effect(arguments))
+        return io_run(launched(build_parser().parse_args(argv)))
     except BrokenPipeError:
         return 0
     except KeyboardInterrupt:
         return 130
+
+
+def launched(namespace_arguments: argparse.Namespace) -> IO[int]:
+    match arguments_from_namespace(namespace_arguments):
+        case Failure(error):
+            return report_startup_error(error)
+        case Success(arguments):
+            return main_effect(arguments)
 
 
 def main_effect(arguments: Arguments) -> IO[int]:
@@ -210,18 +214,25 @@ def main_effect(arguments: Arguments) -> IO[int]:
 def read_daemon_document(
     arguments: Arguments,
 ) -> IO[Result[str, StartupError] | None]:
-    def read() -> Result[str, StartupError] | None:
-        if arguments.file == "-" and sys.stdin.isatty():
-            return None
-        match io_run(read_document(arguments)):
+    def read(
+        document: Result[str, StartupError],
+    ) -> IO[Result[str, StartupError] | None]:
+        match document:
             case Failure(error):
-                return Failure(error)
+                return io_pure(Failure(error))
             case Success(""):
-                return None
+                return io_pure(None)
             case Success(text):
-                return Success(text)
+                return io_pure(Success(text))
 
-    return io(read)
+    def read_unless_terminal(
+        terminal_input: bool,
+    ) -> IO[Result[str, StartupError] | None]:
+        if arguments.file == "-" and terminal_input:
+            return io_pure(None)
+        return io_bind(read_document(arguments), read)
+
+    return io_bind(standard_input_is_terminal(), read_unless_terminal)
 
 
 def daemon_failure_detail(failure: DaemonFailure) -> str:
@@ -255,17 +266,15 @@ def queue_document(document: Result[str, StartupError]) -> IO[int]:
         case Failure(error):
             return report_startup_error(error)
         case Success(text):
+            return io_bind(send_request(text), reported_queued_request)
 
-            def queued() -> int:
-                match io_run(send_request(text)):
-                    case Failure(failure):
-                        return io_run(
-                            report_startup_error(daemon_contact_error(failure))
-                        )
-                    case Success(None):
-                        return 0
 
-            return io(queued)
+def reported_queued_request(sent: Result[None, DaemonFailure]) -> IO[int]:
+    match sent:
+        case Failure(failure):
+            return report_startup_error(daemon_contact_error(failure))
+        case Success(None):
+            return io_pure(0)
 
 
 def start_daemon(
@@ -332,13 +341,11 @@ def daemon_loop(
 def queued_paragraphs(
     requests: queue.Queue[str], split_long: int | None
 ) -> tuple[str, ...]:
-    paragraphs: tuple[str, ...] = ()
-    while True:
-        try:
-            text = requests.get_nowait()
-        except queue.Empty:
-            return paragraphs
-        paragraphs = (*paragraphs, *split_paragraphs(text, split_long))
+    return tuple(
+        paragraph
+        for text in iter(functools.partial(pending_daemon_request, requests), None)
+        for paragraph in split_paragraphs(text, split_long)
+    )
 
 
 def pending_daemon_request(requests: queue.Queue[str]) -> str | None:
@@ -379,15 +386,17 @@ def wait_for_daemon_request(server: DaemonServer) -> IO[str | None]:
 
 
 def read_document(arguments: Arguments) -> IO[Result[str, StartupError]]:
+    return read_standard_input() if arguments.file == "-" else read_file(arguments.file)
+
+
+def read_file(file_name: str) -> IO[Result[str, StartupError]]:
     def read() -> Result[str, StartupError]:
-        if arguments.file == "-":
-            return io_run(read_standard_input())
         try:
-            return Success(Path(arguments.file).read_text(encoding="utf-8"))
+            return Success(Path(file_name).read_text(encoding="utf-8"))
         except OSError as exception:
-            return unreadable_document(arguments.file, exception)
+            return unreadable_document(file_name, exception)
         except UnicodeDecodeError as exception:
-            return undecodable_document(arguments.file, exception)
+            return undecodable_document(file_name, exception)
 
     return io(read)
 
@@ -446,59 +455,27 @@ def prepare_app(arguments: Arguments, text: str) -> IO[Result[App, StartupError]
 def prepare_paragraphs(
     arguments: Arguments, paragraphs: tuple[str, ...]
 ) -> IO[Result[App, StartupError]]:
-    if not paragraphs:
-        return io_pure(
-            Failure(StartupError(message="t2s: input contains no text", exit_code=1))
-        )
-    if not 1 <= arguments.start <= len(paragraphs):
-        return io_pure(
-            Failure(
-                StartupError(
-                    message=(
-                        f"t2s: --start {arguments.start} is out of range "
-                        f"(document has {len(paragraphs)} paragraphs)"
-                    ),
-                    exit_code=2,
+    match paragraphs, arguments.start:
+        case (), _:
+            return io_pure(
+                Failure(
+                    StartupError(message="t2s: input contains no text", exit_code=1)
                 )
             )
-        )
-    if not minimum_speed <= arguments.speed <= maximum_speed:
-        return io_pure(
-            Failure(
-                StartupError(
-                    message=(
-                        f"t2s: --speed {arguments.speed} is out of range "
-                        f"({minimum_speed} to {maximum_speed})"
-                    ),
-                    exit_code=2,
+        case _, start if not 1 <= start <= len(paragraphs):
+            return io_pure(
+                Failure(
+                    StartupError(
+                        message=(
+                            f"t2s: --start {start} is out of range "
+                            f"(document has {len(paragraphs)} paragraphs)"
+                        ),
+                        exit_code=2,
+                    )
                 )
             )
-        )
-    if arguments.ahead < 0:
-        return io_pure(
-            Failure(
-                StartupError(
-                    message=(
-                        f"t2s: --ahead {arguments.ahead} is out of range "
-                        "(must be 0 or more)"
-                    ),
-                    exit_code=2,
-                )
-            )
-        )
-    if arguments.gap_milliseconds < 0:
-        return io_pure(
-            Failure(
-                StartupError(
-                    message=(
-                        f"t2s: --gap {arguments.gap_milliseconds} is out of range "
-                        "(must be 0 or more)"
-                    ),
-                    exit_code=2,
-                )
-            )
-        )
-    return open_app(arguments, paragraphs)
+        case _:
+            return open_app(arguments, paragraphs)
 
 
 def launch_prepared(started: Result[App, StartupError]) -> IO[int]:

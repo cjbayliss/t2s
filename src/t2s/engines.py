@@ -5,10 +5,11 @@ import time
 import wave
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import reduce
 from pathlib import Path
 from typing import final
 
-from t2s.effects import sleep
+from t2s.effects import publish_event, sleep
 from t2s.errors import AudioDecodeError, AudioLoadError
 from t2s.monads import (
     IO,
@@ -17,6 +18,7 @@ from t2s.monads import (
     io_bind,
     io_map,
     io_pure,
+    io_rescue,
     io_run,
     make_reference,
     modify_reference,
@@ -81,11 +83,11 @@ def probe_output_rate() -> IO[int | None]:
                 object_id: int,
                 selector: int,
                 size: int,
-                ctype: type[ctypes.c_uint32] | type[ctypes.c_double],
+                value_type: type[ctypes.c_uint32] | type[ctypes.c_double],
             ) -> int | None:
                 address = _PropertyAddress(selector, scope_output, 0)
                 data_size = ctypes.c_uint32(size)
-                value = ctype()
+                value = value_type()
                 status = core_audio.AudioObjectGetPropertyData(
                     object_id,
                     ctypes.byref(address),
@@ -111,11 +113,15 @@ def probe_output_rate() -> IO[int | None]:
 
 
 def detect_output_rate() -> IO[int]:
-    def detected() -> int:
-        rate = io_run(probe_output_rate())
-        return nominal_output_rate(rate) if rate is not None else default_output_rate
+    return io_map(probe_output_rate(), reported_output_rate)
 
-    return io(detected)
+
+def reported_output_rate(reported_rate: int | None) -> int:
+    return (
+        nominal_output_rate(reported_rate)
+        if reported_rate is not None
+        else default_output_rate
+    )
 
 
 def default_data_format() -> IO[str]:
@@ -213,14 +219,19 @@ def cell_closed(engine: StreamEngine) -> IO[bool]:
 
 
 def log_stream_started(engine: StreamEngine, index: int) -> IO[None]:
-    def logged() -> None:
-        cell = io_run(read_reference(engine.cell))
-        log_path = engine.log_path
-        if log_path is not None:
-            with open(log_path, "a", encoding="utf-8") as log_file:
-                log_file.write(f"{cell.stream.paths[index]}\n")
+    def logged(cell: StreamCellState) -> IO[None]:
+        match engine.log_path:
+            case None:
+                return io_pure(None)
+            case str() as log_path:
 
-    return io(logged)
+                def appended() -> None:
+                    with open(log_path, "a", encoding="utf-8") as log_file:
+                        log_file.write(f"{cell.stream.paths[index]}\n")
+
+                return io(appended)
+
+    return io_bind(read_reference(engine.cell), logged)
 
 
 def step_stream(
@@ -233,15 +244,21 @@ def step_stream(
 
 
 def report_events(engine: StreamEngine, events: tuple[EngineEvent, ...]) -> IO[None]:
-    def reported() -> None:
-        for event in events:
-            match event:
-                case StreamStarted():
-                    io_run(log_stream_started(engine, event.index))
-                case _:
-                    engine.events.put(event)
+    return reduce(
+        lambda reported, event: io_bind(
+            reported, lambda _: report_event(engine, event)
+        ),
+        events,
+        io_pure(None),
+    )
 
-    return io(reported)
+
+def report_event(engine: StreamEngine, event: EngineEvent) -> IO[None]:
+    match event:
+        case StreamStarted(index):
+            return log_stream_started(engine, index)
+        case _:
+            return publish_event(engine.events, event)
 
 
 def next_chunk(engine: StreamEngine, want_bytes: int) -> IO[bytes | None]:
@@ -258,14 +275,17 @@ def publish_stepped(
         stepped: tuple[bytes | None, tuple[EngineEvent, ...]],
     ) -> IO[bytes | None]:
         chunk, events = stepped
-        if chunk is not None:
-            io_run(
-                modify_reference(
-                    engine.cell,
-                    lambda cell: replace(cell, progress_at=time.monotonic()),
-                )
+        progressed = (
+            modify_reference(
+                engine.cell,
+                lambda cell: replace(cell, progress_at=time.monotonic()),
             )
-        return io_map(report_events(engine, events), lambda _: chunk)
+            if chunk is not None
+            else io_pure(None)
+        )
+        return io_bind(
+            progressed, lambda _: io_map(report_events(engine, events), lambda _: chunk)
+        )
 
     return continue_with
 
@@ -286,61 +306,73 @@ def drain_loop(engine: StreamEngine) -> None:
 
 
 def start_drain(engine: StreamEngine) -> IO[None]:
-    def started() -> None:
-        cell = io_run(read_reference(engine.cell))
+    def started(cell: StreamCellState) -> IO[None]:
         thread = cell.drain_thread
         if thread is not None and thread.is_alive():
-            return
+            return io_pure(None)
         spawned = threading.Thread(target=drain_loop, args=(engine,), daemon=True)
-        io_run(
+        return io_bind(
             modify_reference(
                 engine.cell, lambda state: replace(state, drain_thread=spawned)
-            )
+            ),
+            lambda _: io(spawned.start),
         )
-        spawned.start()
 
-    return io(started)
+    return io_bind(read_reference(engine.cell), started)
+
+
+def loaded_audio(engine: StreamEngine, path: Path) -> IO[bytes | AudioLoadError]:
+    def loaded(outcome: bytes | BaseException) -> bytes | AudioLoadError:
+        match outcome:
+            case BaseException() as exception:
+                return audio_load_error(path, exception)
+            case bytes() as data:
+                return data
+
+    return io_map(io_rescue(engine.load(engine, path), load_failures()), loaded)
 
 
 def stream_engine_play(engine: StreamEngine, index: int, path: Path) -> IO[None]:
-    def played() -> None:
-        try:
-            data = io_run(engine.load(engine, path))
-        except load_failures() as exception:
-            engine.events.put(StreamCrashed(index, audio_load_error(path, exception)))
-            return
-        io_run(
-            modify_reference(
-                engine.cell,
-                lambda cell: replace(
-                    cell,
-                    stream=stream_play(cell.stream, index, path, data),
-                    progress_at=time.monotonic(),
-                ),
-            )
-        )
-        if engine.drain:
-            io_run(start_drain(engine))
+    def played(outcome: bytes | AudioLoadError) -> IO[None]:
+        match outcome:
+            case AudioLoadError() as error:
+                return publish_event(engine.events, StreamCrashed(index, error))
+            case bytes() as data:
+                drained = start_drain(engine) if engine.drain else io_pure(None)
+                return io_bind(
+                    started_stream(engine, index, path, data), lambda _: drained
+                )
 
-    return io(played)
+    return io_bind(loaded_audio(engine, path), played)
+
+
+def started_stream(
+    engine: StreamEngine, index: int, path: Path, data: bytes
+) -> IO[None]:
+    return modify_reference(
+        engine.cell,
+        lambda cell: replace(
+            cell,
+            stream=stream_play(cell.stream, index, path, data),
+            progress_at=time.monotonic(),
+        ),
+    )
 
 
 def stream_engine_prime(engine: StreamEngine, index: int, path: Path) -> IO[None]:
-    def primed() -> None:
-        try:
-            data = io_run(engine.load(engine, path))
-        except load_failures():
-            return
-        io_run(
-            modify_reference(
-                engine.cell,
-                lambda cell: replace(
-                    cell, stream=stream_prime(cell.stream, index, path, data)
-                ),
-            )
-        )
+    def primed(outcome: bytes | AudioLoadError) -> IO[None]:
+        match outcome:
+            case AudioLoadError():
+                return io_pure(None)
+            case bytes() as data:
+                return modify_reference(
+                    engine.cell,
+                    lambda cell: replace(
+                        cell, stream=stream_prime(cell.stream, index, path, data)
+                    ),
+                )
 
-    return io(primed)
+    return io_bind(loaded_audio(engine, path), primed)
 
 
 def stream_engine_stop_stream(engine: StreamEngine) -> IO[None]:
@@ -361,13 +393,14 @@ def stream_engine_close(engine: StreamEngine) -> IO[None]:
 
 
 def stream_stalled(engine: StreamEngine, timeout_seconds: float) -> IO[bool]:
-    def queried() -> bool:
-        cell = io_run(read_reference(engine.cell))
-        if cell.stream.current_index is None:
-            return False
-        return time.monotonic() - cell.progress_at > timeout_seconds
+    def queried(cell: StreamCellState) -> bool:
+        match cell.stream.current_index:
+            case None:
+                return False
+            case int():
+                return time.monotonic() - cell.progress_at > timeout_seconds
 
-    return io(queried)
+    return io_map(read_reference(engine.cell), queried)
 
 
 def make_test_engine(
@@ -457,11 +490,12 @@ def make_engine(
     environment: Mapping[str, str] | None = None,
     speed: float = 1.0,
 ) -> IO[Engine]:
-    def built() -> Engine:
-        match engine_choice(player):
-            case "mpv":
-                return io_run(make_mpv_engine(play_command, speed=speed))
-            case "test":
-                return io_run(make_test_engine(gap_milliseconds, environment))
+    match engine_choice(player):
+        case "mpv":
+            return io_map(make_mpv_engine(play_command, speed=speed), as_engine)
+        case "test":
+            return io_map(make_test_engine(gap_milliseconds, environment), as_engine)
 
-    return io(built)
+
+def as_engine(engine: Engine) -> Engine:
+    return engine

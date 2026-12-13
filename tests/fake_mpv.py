@@ -198,10 +198,14 @@ class Server:
 
 def main() -> int:
     arguments = sys.argv[1:]
-    socket_path = "?"
-    for argument in arguments:
-        if argument.startswith("--input-ipc-server="):
-            socket_path = argument.partition("=")[2]
+    socket_path = next(
+        (
+            argument.partition("=")[2]
+            for argument in arguments
+            if argument.startswith("--input-ipc-server=")
+        ),
+        "?",
+    )
     args_log = os.environ.get("FAKE_MPV_ARGS_LOG")
     if args_log:
         with open(args_log, "a", encoding="utf-8") as log_file:

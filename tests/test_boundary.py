@@ -1,11 +1,12 @@
 import queue
+from operator import attrgetter
 from pathlib import Path
 
 import pytest
 
 from t2s.app import Arguments, RunMode, arguments_from_namespace
-from t2s.cli import build_parser, prepare_app, queued_paragraphs
-from t2s.monads import Failure, io_run
+from t2s.cli import build_parser, queued_paragraphs
+from t2s.monads import Failure, Success
 from t2s.pure import (
     baked_gap_milliseconds,
     engine_choice,
@@ -15,8 +16,16 @@ from t2s.pure import (
 )
 
 
+def parsed(arguments: list[str]) -> Arguments:
+    match arguments_from_namespace(build_parser().parse_args(arguments)):
+        case Success(value):
+            return value
+        case Failure(error):
+            raise AssertionError(f"unexpected failure: {error}")
+
+
 def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
-    defaults = arguments_from_namespace(build_parser().parse_args([]))
+    defaults = parsed([])
     assert defaults == Arguments(
         file="-",
         backend="kokoro",
@@ -33,40 +42,38 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
         speed=1.0,
         run_mode="foreground",
     )
-    say_defaults = arguments_from_namespace(build_parser().parse_args(["-B", "say"]))
+    say_defaults = parsed(["-B", "say"])
     assert say_defaults.backend_options == ()
-    overrides = arguments_from_namespace(
-        build_parser().parse_args(
-            [
-                "book.txt",
-                "-B",
-                "say",
-                "-O",
-                "voice=Fred",
-                "-O",
-                "r=190",
-                "--backend-bin",
-                "/bin/say",
-                "--width",
-                "40",
-                "--start",
-                "7",
-                "--split-long",
-                "1200",
-                "--ahead",
-                "5",
-                "--cache-dir",
-                "/tmp/c",
-                "--cache-limit-mb",
-                "10.5",
-                "--gap",
-                "150",
-                "--player",
-                "test",
-                "--speed",
-                "1.75",
-            ]
-        )
+    overrides = parsed(
+        [
+            "book.txt",
+            "-B",
+            "say",
+            "-O",
+            "voice=Fred",
+            "-O",
+            "r=190",
+            "--backend-bin",
+            "/bin/say",
+            "--width",
+            "40",
+            "--start",
+            "7",
+            "--split-long",
+            "1200",
+            "--ahead",
+            "5",
+            "--cache-dir",
+            "/tmp/c",
+            "--cache-limit-mb",
+            "10.5",
+            "--gap",
+            "150",
+            "--player",
+            "test",
+            "--speed",
+            "1.75",
+        ]
     )
     assert overrides == Arguments(
         file="book.txt",
@@ -96,8 +103,40 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
     ],
 )
 def test_daemon_mode_options(option: str, run_mode: RunMode) -> None:
-    arguments = arguments_from_namespace(build_parser().parse_args([option]))
-    assert arguments.run_mode == run_mode
+    assert parsed([option]).run_mode == run_mode
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--speed", "0.4"),
+        ("--speed", "3.1"),
+        ("--ahead", "-1"),
+        ("--gap", "-1"),
+    ],
+)
+def test_out_of_range_numeric_options_are_rejected(option: str, value: str) -> None:
+    match arguments_from_namespace(build_parser().parse_args([option, value])):
+        case Failure(error):
+            assert error.exit_code == 2
+            assert f"{option} {value} is out of range" in error.message
+        case _:
+            raise AssertionError(f"expected {option} {value} to be rejected")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "attribute", "expected"),
+    [
+        (["--speed", "0.5"], "speed", 0.5),
+        (["--speed", "3.0"], "speed", 3.0),
+        (["--ahead", "0"], "ahead", 0),
+        (["--gap", "0"], "gap_milliseconds", 0),
+    ],
+)
+def test_range_boundaries_are_accepted(
+    arguments: list[str], attribute: str, expected: float
+) -> None:
+    assert attrgetter(attribute)(parsed(arguments)) == expected
 
 
 def test_daemon_batches_queued_documents_as_paragraphs() -> None:
@@ -176,14 +215,3 @@ def test_say_command_translates_options_and_appends_wave_output() -> None:
         "--data-format",
         "LEI16@22050",
     )
-
-
-@pytest.mark.parametrize("speed", ("0.4", "3.1"))
-def test_prepare_app_rejects_speed_out_of_range(speed: str) -> None:
-    arguments = arguments_from_namespace(build_parser().parse_args(["--speed", speed]))
-    match io_run(prepare_app(arguments, "hello")):
-        case Failure(error):
-            assert error.exit_code == 2
-            assert "--speed" in error.message
-        case _:
-            raise AssertionError("expected out-of-range speed to fail")

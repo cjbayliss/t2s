@@ -21,6 +21,7 @@ from t2s.synthesis import (
     make_worker,
     path_for,
     prune_cache,
+    run_say,
     set_cursor,
     start_worker,
     stop_worker,
@@ -220,3 +221,10 @@ def test_prune_zero_limit_keeps_everything(tmp_path: Path) -> None:
     (cache / "a.wav").write_bytes(b"x" * 5000)
     io_run(prune_cache(cache, limit_megabytes=0))
     assert (cache / "a.wav").exists()
+
+
+def test_missing_backend_binary_becomes_a_synthesis_error(tmp_path: Path) -> None:
+    error = io_run(run_say(("/nonexistent/say",), "hello", tmp_path / "hello.part"))
+    assert isinstance(error, SaySynthesisError)
+    assert error.exit_code == 127
+    assert "No such file or directory" in error.standard_error

@@ -36,6 +36,18 @@ def io_run[A](effect: IO[A]) -> A:
     return effect.action()
 
 
+def io_rescue[A](
+    effect: IO[A], exceptions: tuple[type[BaseException], ...]
+) -> IO[A | BaseException]:
+    def rescued() -> A | BaseException:
+        try:
+            return effect.action()
+        except exceptions as exception:
+            return exception
+
+    return io(rescued)
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class Success[A]:
@@ -59,6 +71,20 @@ def result_bind_io[A, B, E](
             return io_map(continue_with(value), lift_success)
         case Failure(error):
             return io_pure(Failure(error))
+
+
+def io_result_bind[A, B, E](
+    effect: IO[Result[A, E]],
+    continue_with: Callable[[A], IO[Result[B, E]]],
+) -> IO[Result[B, E]]:
+    def bound(result: Result[A, E]) -> IO[Result[B, E]]:
+        match result:
+            case Success(value):
+                return continue_with(value)
+            case Failure(error):
+                return io_pure(Failure(error))
+
+    return io_bind(effect, bound)
 
 
 def lift_success[B](value: B) -> Success[B]:

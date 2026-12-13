@@ -1,11 +1,10 @@
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Final
 
-from conftest import FakePhonon, Fakes, run_t2s
+from conftest import FakePhonon, Fakes, run_t2s, wait_until
 
 DOC: Final = (
     "First paragraph has a few words.\n"
@@ -207,11 +206,9 @@ def test_cache_reused_across_runs(fakes: Fakes, tmp_path: Path) -> None:
     arguments = [str(doc), "--cache-dir", str(cache), "-B", "say"]
 
     run_t2s(arguments, fakes)
-    deadline = time.monotonic() + 5
-    while (
-        len(list(cache.glob("*.wav"))) < len(PARAGRAPHS) and time.monotonic() < deadline
-    ):
-        time.sleep(0.02)
+    assert wait_until(lambda: len(list(cache.glob("*.wav"))) >= len(PARAGRAPHS)), (
+        "every paragraph rendered"
+    )
     renders_after_first = fakes.say_log.read_text().splitlines()
 
     result = run_t2s(arguments, fakes)
@@ -427,3 +424,14 @@ def test_backend_bin_is_rejected_for_phonon(fakes: Fakes, tmp_path: Path) -> Non
     )
     assert result.returncode == 2
     assert "--backend-bin does not apply to the phonon backend" in result.stderr
+
+
+def test_missing_backend_binary_reports_a_render_failure(
+    fakes: Fakes, tmp_path: Path
+) -> None:
+    result, _ = run_doc(fakes, tmp_path, DOC, "--backend-bin", "/nonexistent/say")
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr
+    assert "could not render paragraph" in result.stderr
+    assert "No such file or directory" in result.stderr
+    assert "done (with errors)" in result.stdout

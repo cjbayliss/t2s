@@ -115,9 +115,9 @@ def test_process_death_reports_crash_and_recovers(
     engine = make_fake_engine()
     io_run(mpv_engine_play(engine, 0, tmp_path / "a.wav"))
     state = io_run(read_reference(engine.state))
-    process = state.process
-    assert process is not None
-    process.kill()
+    session = state.session
+    assert session is not None
+    session.process.kill()
     event = engine.events.get(timeout=10)
     assert event == StreamCrashed(
         0, PlayerExitError(exit_code=-9, standard_error="mpv exited unexpectedly")
@@ -134,10 +134,10 @@ def test_close_quits_the_player_process(
     engine = make_fake_engine()
     io_run(mpv_engine_play(engine, 0, tmp_path / "a.wav"))
     state = io_run(read_reference(engine.state))
-    process = state.process
-    assert process is not None
+    session = state.session
+    assert session is not None
     io_run(mpv_engine_close(engine))
-    assert process.wait(timeout=5) == 0
+    assert session.process.wait(timeout=5) == 0
 
 
 def test_missing_player_binary_reports_crash(tmp_path: Path) -> None:

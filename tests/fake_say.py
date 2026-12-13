@@ -7,16 +7,20 @@ import wave
 
 def main() -> int:
     text = sys.stdin.read()
+    arguments = sys.argv[1:]
     fail_text = os.environ.get("FAKE_SAY_FAIL_TEXT")
     if fail_text and fail_text in text:
         sys.stderr.write("fake synthesis error: voice pack missing\n")
         return 1
 
-    output_path = None
-    arguments = sys.argv[1:]
-    for position, argument in enumerate(arguments):
-        if argument == "-o" and position + 1 < len(arguments):
-            output_path = arguments[position + 1]
+    output_path = next(
+        (
+            arguments[position + 1]
+            for position, argument in enumerate(arguments)
+            if argument == "-o" and position + 1 < len(arguments)
+        ),
+        None,
+    )
     if output_path is None:
         sys.stderr.write("fake say: no -o argument\n")
         return 2

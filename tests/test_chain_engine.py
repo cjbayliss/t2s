@@ -256,8 +256,8 @@ def test_prime_without_chain_is_ignored(tmp_path: Path) -> None:
     io_run(engine_prime(engine, 2, third_wav))
     drain(engine, 3)
     engine_events = events(engine)
-    assert not any(isinstance(e, StreamChained) for e in engine_events)
-    assert any(isinstance(e, StreamFinished) for e in engine_events)
+    assert not any(isinstance(event, StreamChained) for event in engine_events)
+    assert any(isinstance(event, StreamFinished) for event in engine_events)
 
 
 def test_frames_to_bytes_and_gap_bytes() -> None:

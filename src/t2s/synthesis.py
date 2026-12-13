@@ -23,7 +23,9 @@ from t2s.monads import (
     Reference,
     io,
     io_bind,
+    io_map,
     io_pure,
+    io_rescue,
     io_run,
     make_reference,
     modify_reference,
@@ -38,6 +40,8 @@ say_timeout_base_seconds: Final = 10.0
 say_timeout_seconds_per_character: Final = 0.05
 kokoro_timeout_base_seconds: Final = 120.0
 kokoro_timeout_seconds_per_character: Final = 0.5
+missing_backend_exit_code: Final = 127
+wave_failures: Final = (OSError, wave.Error)
 
 
 def say_timeout_seconds(paragraph: str) -> float:
@@ -236,12 +240,17 @@ def run_synthesis(
     make_error: Callable[[int, str], SynthesisError],
 ) -> IO[SynthesisError | None]:
     def ran() -> SynthesisError | None:
-        process = subprocess.Popen(
-            arguments,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
+        try:
+            process = subprocess.Popen(
+                arguments,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as exception:
+            return make_error(
+                missing_backend_exit_code, f"{type(exception).__name__}: {exception}"
+            )
         exit_code: int
         try:
             standard_output, standard_error = process.communicate(
@@ -308,7 +317,7 @@ def render_process_attempt(
     partial_file_path: Path,
     attempt: int,
 ) -> IO[SynthesisError | None]:
-    backoff: IO[None] = (
+    backoff = (
         io_pure(None) if attempt == 0 else sleep(say_retry_backoff_seconds * attempt)
     )
     return io_bind(
@@ -366,56 +375,100 @@ def silence_frames(path: Path, gap_milliseconds: int) -> IO[bytes]:
 def append_gap_silence(path: Path, gap_milliseconds: int) -> IO[SynthesisError | None]:
     if gap_milliseconds <= 0:
         return io_pure(None)
+    return io_bind(
+        io_rescue(silence_frames(path, gap_milliseconds), wave_failures),
+        lambda silence: appended_gap_silence(path, silence),
+    )
 
-    def appended() -> SynthesisError | None:
-        try:
-            silence = io_run(silence_frames(path, gap_milliseconds))
-            with wave.open(str(path), "rb") as source:
-                parameters = source.getparams()
-                frames = source.readframes(source.getnframes())
-            with wave.open(str(path), "wb") as target:
-                target.setparams(parameters)
-                target.writeframes(frames + silence)
-        except (OSError, wave.Error) as exception:
+
+def appended_gap_silence(
+    path: Path, silence: bytes | BaseException
+) -> IO[SynthesisError | None]:
+    match silence:
+        case BaseException() as exception:
+            return io_pure(GapSilenceError(detail=str(exception)))
+        case bytes() as silence_bytes:
+
+            def appended() -> None:
+                with wave.open(str(path), "rb") as source:
+                    parameters = source.getparams()
+                    frames = source.readframes(source.getnframes())
+                with wave.open(str(path), "wb") as target:
+                    target.setparams(parameters)
+                    target.writeframes(frames + silence_bytes)
+
+            return io_map(io_rescue(io(appended), wave_failures), gap_silence_outcome)
+
+
+def gap_silence_outcome(outcome: None | BaseException) -> SynthesisError | None:
+    match outcome:
+        case BaseException() as exception:
             return GapSilenceError(detail=str(exception))
-        return None
+        case None:
+            return None
 
-    return io(appended)
+
+@final
+@dataclass(frozen=True, slots=True)
+class SynthesisOutput:
+    partial_file_path: Path
+    error: SynthesisError | None
 
 
 def render(worker: SynthesisWorker, index: int) -> IO[None]:
-    def rendered() -> None:
-        path = path_for(worker, index)
-        partial_file_path = path.with_name(path.name + ".part")
-        error: SynthesisError | None
-        match worker.synthesis_plan:
-            case SayPlan(command=command):
-                error = io_run(
-                    render_process(
-                        run_say, command, worker.paragraphs[index], partial_file_path
-                    )
-                )
-            case KokoroPlan(command=command):
-                partial_file_path = path.with_name(f"{path.stem}.part.wav")
-                error = io_run(
-                    render_process(
-                        run_kokoro,
-                        command,
-                        worker.paragraphs[index],
-                        partial_file_path,
-                    )
-                )
-            case PhononPlan() as plan:
-                error = io_run(
-                    run_phonon(plan, worker.paragraphs[index], partial_file_path)
-                )
-        if error is None:
-            error = io_run(
-                append_gap_silence(partial_file_path, worker.gap_milliseconds)
-            )
-        if error is None:
-            partial_file_path.replace(path)
-        else:
-            io_run(record_failure(worker, index, error))
+    def published(output: SynthesisOutput) -> IO[None]:
+        return io_bind(
+            gapped_output(worker, output),
+            lambda gapped: publish_render(worker, index, gapped),
+        )
 
-    return io(rendered)
+    return io_bind(synthesized_output(worker, index), published)
+
+
+def synthesized_output(worker: SynthesisWorker, index: int) -> IO[SynthesisOutput]:
+    path = path_for(worker, index)
+    paragraph = worker.paragraphs[index]
+    match worker.synthesis_plan:
+        case SayPlan(command=command):
+            partial_file_path = path.with_name(path.name + ".part")
+            return io_map(
+                render_process(run_say, command, paragraph, partial_file_path),
+                lambda error: SynthesisOutput(partial_file_path, error),
+            )
+        case KokoroPlan(command=command):
+            partial_file_path = path.with_name(f"{path.stem}.part.wav")
+            return io_map(
+                render_process(run_kokoro, command, paragraph, partial_file_path),
+                lambda error: SynthesisOutput(partial_file_path, error),
+            )
+        case PhononPlan() as plan:
+            partial_file_path = path.with_name(path.name + ".part")
+            return io_map(
+                run_phonon(plan, paragraph, partial_file_path),
+                lambda error: SynthesisOutput(partial_file_path, error),
+            )
+
+
+def gapped_output(
+    worker: SynthesisWorker, output: SynthesisOutput
+) -> IO[SynthesisOutput]:
+    match output.error:
+        case None:
+            return io_map(
+                append_gap_silence(output.partial_file_path, worker.gap_milliseconds),
+                lambda error: SynthesisOutput(output.partial_file_path, error),
+            )
+        case _:
+            return io_pure(output)
+
+
+def publish_render(
+    worker: SynthesisWorker, index: int, output: SynthesisOutput
+) -> IO[None]:
+    if output.error is None:
+
+        def published() -> None:
+            output.partial_file_path.replace(path_for(worker, index))
+
+        return io(published)
+    return record_failure(worker, index, output.error)

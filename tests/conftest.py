@@ -78,14 +78,16 @@ def texts_played(say_log: Path, play_log: Path) -> list[str]:
     ]
 
 
-def _wrapper(
-    tmp_path: Path, name: str, src: Path, environment: Mapping[str, str | Path]
+def fake_binary_wrapper(
+    tmp_path: Path, name: str, source: Path, environment: Mapping[str, str | Path]
 ) -> str:
     script = tmp_path / name
-    lines = ["#!/bin/sh"]
-    for key, value in environment.items():
-        lines += [f"{key}='{value}'", f"export {key}"]
-    lines += [f"exec '{sys.executable}' '{src}' \"$@\""]
+    exports = tuple(
+        line
+        for key, value in environment.items()
+        for line in (f"{key}='{value}'", f"export {key}")
+    )
+    lines = ("#!/bin/sh", *exports, f"exec '{sys.executable}' '{source}' \"$@\"")
     script.write_text("\n".join(lines) + "\n")
     script.chmod(0o755)
     return str(script)
@@ -100,8 +102,10 @@ def fakes(tmp_path: Path) -> Fakes:
     kokoro_args_log = tmp_path / "kokoro-args.log"
     mpv_log = tmp_path / "mpv-play.log"
     mpv_args_log = tmp_path / "mpv-args.log"
-    say = _wrapper(tmp_path, "fake_say", FAKE_SAY_SRC, {"FAKE_SAY_LOG": say_log})
-    mpv = _wrapper(
+    say = fake_binary_wrapper(
+        tmp_path, "fake_say", FAKE_SAY_SRC, {"FAKE_SAY_LOG": say_log}
+    )
+    mpv = fake_binary_wrapper(
         tmp_path,
         "mpv",
         FAKE_MPV_SRC,
@@ -111,7 +115,7 @@ def fakes(tmp_path: Path) -> Fakes:
             "FAKE_MPV_DELAY": "0.01",
         },
     )
-    kokoro = _wrapper(
+    kokoro = fake_binary_wrapper(
         tmp_path,
         "fake_kokoro",
         FAKE_KOKORO_SRC,
