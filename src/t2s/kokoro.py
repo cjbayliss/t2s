@@ -1,8 +1,9 @@
 import urllib.request
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
+from functools import reduce
 from pathlib import Path
-from typing import Any, Final, final, get_type_hints
+from typing import Final, final, get_type_hints
 
 from t2s.effects import print_error
 from t2s.errors import StartupError
@@ -38,38 +39,69 @@ def parse_kokoro_settings(
     options: Sequence[str],
 ) -> Result[KokoroSettings, StartupError]:
     annotations = get_type_hints(KokoroSettings)
-    overrides: dict[str, Any] = {}
-    for option in options:
-        key, separator, raw = option.partition("=")
-        annotation = annotations.get(key)
-        match annotation, separator:
-            case None, _:
-                return Failure(
-                    StartupError(
-                        message=(
-                            f"t2s: unknown kokoro option '{key}' "
-                            f"(known: {known_option_names()})"
-                        ),
-                        exit_code=2,
-                    )
+
+    def applied(
+        outcome: Result[KokoroSettings, StartupError], option: str
+    ) -> Result[KokoroSettings, StartupError]:
+        match outcome:
+            case Failure(_):
+                return outcome
+            case Success(settings):
+                return parsed_kokoro_option(annotations, settings, option)
+
+    initial: Result[KokoroSettings, StartupError] = Success(KokoroSettings())
+    return reduce(applied, options, initial)
+
+
+def parsed_kokoro_option(
+    annotations: Mapping[str, object], settings: KokoroSettings, option: str
+) -> Result[KokoroSettings, StartupError]:
+    key, separator, raw = option.partition("=")
+    annotation = annotations.get(key)
+    match annotation, separator:
+        case None, _:
+            return Failure(
+                StartupError(
+                    message=(
+                        f"t2s: unknown kokoro option '{key}' "
+                        f"(known: {known_option_names()})"
+                    ),
+                    exit_code=2,
                 )
-            case _, "":
-                return Failure(
-                    StartupError(
-                        message=(
-                            f"t2s: malformed kokoro option '{option}' "
-                            "(expected KEY=VALUE)"
-                        ),
-                        exit_code=2,
-                    )
+            )
+        case _, "":
+            return Failure(
+                StartupError(
+                    message=(
+                        f"t2s: malformed kokoro option '{option}' (expected KEY=VALUE)"
+                    ),
+                    exit_code=2,
                 )
-            case _:
-                match parse_field_value("kokoro", key, annotation, raw):
-                    case Success(value):
-                        overrides[key] = value
-                    case Failure(error):
-                        return Failure(error)
-    return Success(KokoroSettings(**overrides))
+            )
+        case _:
+            match parse_field_value("kokoro", key, annotation, raw):
+                case Success(value):
+                    return Success(apply_kokoro_override(settings, key, value))
+                case Failure(error):
+                    return Failure(error)
+
+
+def apply_kokoro_override(
+    settings: KokoroSettings, key: str, value: str | float | int
+) -> KokoroSettings:
+    match key, value:
+        case "voice", str() as voice:
+            return replace(settings, voice=voice)
+        case "lang", str() as lang:
+            return replace(settings, lang=lang)
+        case "speed", float() as speed:
+            return replace(settings, speed=speed)
+        case "model", str() as model:
+            return replace(settings, model=model)
+        case "voices", str() as voices:
+            return replace(settings, voices=voices)
+        case _:
+            raise AssertionError(f"kokoro option '{key}' has an unsupported type")
 
 
 def resolve_kokoro_data_directory(environment: Mapping[str, str], home: Path) -> Path:

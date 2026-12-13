@@ -1,9 +1,9 @@
-from collections.abc import Sequence
-from dataclasses import dataclass, fields
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, fields, replace
+from functools import reduce
 from pathlib import Path
 from types import UnionType
 from typing import (
-    Any,
     Protocol,
     final,
     get_args,
@@ -100,38 +100,83 @@ def parse_phonon_settings(
     options: Sequence[str],
 ) -> Result[PhononSettings, StartupError]:
     annotations = get_type_hints(PhononSettings)
-    overrides: dict[str, Any] = {}
-    for option in options:
-        key, separator, raw = option.partition("=")
-        annotation = annotations.get(key)
-        match annotation, separator:
-            case None, _:
-                return Failure(
-                    StartupError(
-                        message=(
-                            f"t2s: unknown phonon option '{key}' "
-                            f"(known: {known_option_names()})"
-                        ),
-                        exit_code=2,
-                    )
+
+    def applied(
+        outcome: Result[PhononSettings, StartupError], option: str
+    ) -> Result[PhononSettings, StartupError]:
+        match outcome:
+            case Failure(_):
+                return outcome
+            case Success(settings):
+                return parsed_phonon_option(annotations, settings, option)
+
+    initial: Result[PhononSettings, StartupError] = Success(PhononSettings())
+    return reduce(applied, options, initial)
+
+
+def parsed_phonon_option(
+    annotations: Mapping[str, object], settings: PhononSettings, option: str
+) -> Result[PhononSettings, StartupError]:
+    key, separator, raw = option.partition("=")
+    annotation = annotations.get(key)
+    match annotation, separator:
+        case None, _:
+            return Failure(
+                StartupError(
+                    message=(
+                        f"t2s: unknown phonon option '{key}' "
+                        f"(known: {known_option_names()})"
+                    ),
+                    exit_code=2,
                 )
-            case _, "":
-                return Failure(
-                    StartupError(
-                        message=(
-                            f"t2s: malformed phonon option '{option}' "
-                            "(expected KEY=VALUE)"
-                        ),
-                        exit_code=2,
-                    )
+            )
+        case _, "":
+            return Failure(
+                StartupError(
+                    message=(
+                        f"t2s: malformed phonon option '{option}' (expected KEY=VALUE)"
+                    ),
+                    exit_code=2,
                 )
-            case _:
-                match parse_field_value("phonon", key, annotation, raw):
-                    case Success(value):
-                        overrides[key] = value
-                    case Failure(error):
-                        return Failure(error)
-    return Success(PhononSettings(**overrides))
+            )
+        case _:
+            match parse_field_value("phonon", key, annotation, raw):
+                case Success(value):
+                    return Success(apply_phonon_override(settings, key, value))
+                case Failure(error):
+                    return Failure(error)
+
+
+def apply_phonon_override(
+    settings: PhononSettings, key: str, value: str | float | int
+) -> PhononSettings:
+    match key, value:
+        case "model", str() as model:
+            return replace(settings, model=model)
+        case "lang", str() as lang:
+            return replace(settings, lang=lang)
+        case "quant", str() as quant:
+            return replace(settings, quant=quant)
+        case "device", str() as device:
+            return replace(settings, device=device)
+        case "voice", str() as voice:
+            return replace(settings, voice=voice)
+        case "voice_catalog", str() as voice_catalog:
+            return replace(settings, voice_catalog=voice_catalog)
+        case "rewrites", str() as rewrites:
+            return replace(settings, rewrites=rewrites)
+        case "temperature", float() as temperature:
+            return replace(settings, temperature=temperature)
+        case "seed", int() as seed:
+            return replace(settings, seed=seed)
+        case "cfg_coef", float() as cfg_coef:
+            return replace(settings, cfg_coef=cfg_coef)
+        case "eos_threshold", float() as eos_threshold:
+            return replace(settings, eos_threshold=eos_threshold)
+        case "duration_delta", float() as duration_delta:
+            return replace(settings, duration_delta=duration_delta)
+        case _:
+            raise AssertionError(f"phonon option '{key}' has an unsupported type")
 
 
 def load_phonon_model(settings: PhononSettings) -> IO[PhononSpeechModel]:
