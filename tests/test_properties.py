@@ -1,5 +1,6 @@
 from operator import attrgetter
 from pathlib import Path
+from typing import Final
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -22,11 +23,11 @@ from t2s.pure import (
     wrap_offsets,
 )
 
-PARAGRAPH_TEXT = st.text(alphabet="abckmorsu.,?! ", min_size=1, max_size=60).map(
+PARAGRAPH_TEXT: Final = st.text(alphabet="abckmorsu.,?! ", min_size=1, max_size=60).map(
     normalize
 )
 
-PARAGRAPHS = st.lists(PARAGRAPH_TEXT.filter(bool), max_size=6)
+PARAGRAPHS: Final = st.lists(PARAGRAPH_TEXT.filter(bool), max_size=6)
 
 
 @given(PARAGRAPHS)
@@ -71,15 +72,15 @@ def test_evictions_take_the_oldest_prefix_until_under_budget(
     )
     evicted = evictions(files, float(limit))
     ordered = sorted(files, key=attrgetter("mtime"))
-    n = len(evicted)
-    assert evicted == tuple(f.path for f in ordered[:n])
+    evicted_count = len(evicted)
+    assert evicted == tuple(f.path for f in ordered[:evicted_count])
     total = sum(f.size for f in files)
-    remaining = total - sum(f.size for f in ordered[:n])
+    remaining = total - sum(f.size for f in ordered[:evicted_count])
     assert remaining <= limit
     if total <= limit:
-        assert n == 0
-    if n > 0:
-        assert total - sum(f.size for f in ordered[: n - 1]) > limit
+        assert evicted_count == 0
+    if evicted_count > 0:
+        assert total - sum(f.size for f in ordered[: evicted_count - 1]) > limit
 
 
 @settings(max_examples=25)
@@ -122,10 +123,10 @@ def test_stream_chunks_concatenate_to_body_plus_gap_at_any_request_sizes(
 def test_cache_key_is_deterministic_and_field_sensitive(
     text: str, options: list[str]
 ) -> None:
-    fmt = "LEI16@22050"
-    material = (*options, fmt)
+    data_format = "LEI16@22050"
+    material = (*options, data_format)
     key = cache_key(material, text)
     assert cache_key(material, text) == key
     assert cache_key(material, text + "x") != key
-    assert cache_key((*options, "rate=180", fmt), text) != key
+    assert cache_key((*options, "rate=180", data_format), text) != key
     assert cache_key((*options, "LEI16@999"), text) != key

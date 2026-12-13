@@ -1,4 +1,5 @@
 from functools import reduce
+from typing import Final
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -10,7 +11,9 @@ from t2s.pure import (
     split_sentences,
 )
 
-SENTENCES = st.lists(st.text(alphabet="ab ck.,", min_size=1, max_size=12), max_size=20)
+SENTENCES: Final = st.lists(
+    st.text(alphabet="ab ck.,", min_size=1, max_size=12), max_size=20
+)
 
 
 def reference_pack(
@@ -56,11 +59,11 @@ def test_split_long_with_nonpositive_limit_keeps_text_whole() -> None:
 
 
 def test_split_on_blank_lines() -> None:
-    text = "First para.\n\nSecond para.\n\n\n\nThird para."
+    text = "First paragraph.\n\nSecond paragraph.\n\n\n\nThird paragraph."
     assert split_paragraphs(text) == (
-        "First para.",
-        "Second para.",
-        "Third para.",
+        "First paragraph.",
+        "Second paragraph.",
+        "Third paragraph.",
     )
 
 
@@ -70,13 +73,17 @@ def test_blank_lines_with_spaces_and_crlf() -> None:
 
 
 def test_split_on_single_newlines() -> None:
-    text = "First para.\nSecond para.\nThird para."
-    assert split_paragraphs(text) == ("First para.", "Second para.", "Third para.")
+    text = "First paragraph.\nSecond paragraph.\nThird paragraph."
+    assert split_paragraphs(text) == (
+        "First paragraph.",
+        "Second paragraph.",
+        "Third paragraph.",
+    )
 
 
 def test_internal_whitespace_collapsed() -> None:
-    text = "Second\ttabbed  para."
-    assert split_paragraphs(text) == ("Second tabbed para.",)
+    text = "Second\ttabbed  paragraph."
+    assert split_paragraphs(text) == ("Second tabbed paragraph.",)
 
 
 def test_empty_paragraphs_dropped() -> None:
@@ -110,27 +117,27 @@ def test_no_split_long_by_default() -> None:
 
 
 def test_split_long_breaks_at_sentences() -> None:
-    para = (
+    paragraph = (
         "One two three four five six. "
         "Seven eight nine ten eleven twelve. "
         "Thirteen fourteen fifteen. "
     )
-    paragraphs = split_paragraphs(para, maximum_characters=40)
+    paragraphs = split_paragraphs(paragraph, maximum_characters=40)
     assert len(paragraphs) == 3
     assert all(len(paragraph) <= 40 for paragraph in paragraphs)
-    assert " ".join(paragraphs) == para.strip()
-    assert split_paragraphs(para, maximum_characters=40) == paragraphs
+    assert " ".join(paragraphs) == paragraph.strip()
+    assert split_paragraphs(paragraph, maximum_characters=40) == paragraphs
 
 
 def test_split_long_keeps_short_paragraph_whole() -> None:
-    para = "Short. Also short."
-    assert split_paragraphs(para, maximum_characters=100) == (para,)
+    paragraph = "Short. Also short."
+    assert split_paragraphs(paragraph, maximum_characters=100) == (paragraph,)
 
 
 def test_split_long_overlong_sentence_stays_whole() -> None:
-    para = "Word " * 100 + "end."
-    paragraphs = split_paragraphs(para, maximum_characters=50)
-    assert paragraphs == (para.strip(),)
+    paragraph = "Word " * 100 + "end."
+    paragraphs = split_paragraphs(paragraph, maximum_characters=50)
+    assert paragraphs == (paragraph.strip(),)
 
 
 def test_numbering_matches_paragraph_list() -> None:

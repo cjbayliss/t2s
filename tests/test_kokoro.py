@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+import t2s.kokoro
 from t2s.kokoro import (
     KokoroFiles,
     KokoroSettings,
@@ -138,7 +139,6 @@ def test_ensure_kokoro_files_downloads_missing_files(
     model_source.write_bytes(b"model bytes")
     voices_source = tmp_path / "voices-source.bin"
     voices_source.write_bytes(b"voices bytes")
-    import t2s.kokoro
 
     monkeypatch.setattr(t2s.kokoro, "model_url", model_source.as_uri())
     monkeypatch.setattr(t2s.kokoro, "voices_url", voices_source.as_uri())

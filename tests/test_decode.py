@@ -1,9 +1,11 @@
+from typing import Final
+
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from t2s.pure import decode_chunk, split_partial
 
-CHUNKS = st.lists(st.binary(max_size=16), max_size=10)
+CHUNKS: Final = st.lists(st.binary(max_size=16), max_size=10)
 
 
 def test_split_partial_holds_incomplete_trailing_sequence() -> None:

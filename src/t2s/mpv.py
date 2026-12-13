@@ -11,7 +11,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TextIO, final
+from typing import Final, TextIO, final
 
 from t2s.errors import PlayerExitError
 from t2s.monads import (
@@ -30,9 +30,9 @@ from t2s.pure import EngineEvent, StreamCrashed, StreamFinished
 
 type IpcMessage = dict[str, object]
 
-ipc_command_timeout_seconds: float = 5.0
-ipc_startup_timeout_seconds: float = 10.0
-ipc_poll_seconds: float = 0.005
+ipc_command_timeout_seconds: Final = 5.0
+ipc_startup_timeout_seconds: Final = 10.0
+ipc_poll_seconds: Final = 0.005
 
 
 @final
@@ -643,7 +643,7 @@ def report_mpv_connection_lost(engine: MpvEngine, connection: IpcConnection) -> 
     if state.closed or state.event_connection is not connection:
         return
     process = state.process
-    exit_code = 1
+    exit_code: int | None = None
     if process is not None:
         with contextlib.suppress(subprocess.TimeoutExpired):
             exit_code = process.wait(timeout=0.5)

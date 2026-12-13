@@ -2,12 +2,18 @@ import ast
 import io
 import tokenize
 from pathlib import Path
+from typing import Final
 
 import pytest
 
-REPO = Path(__file__).resolve().parent.parent
-SOURCE_ROOTS = (REPO / "src" / "t2s", REPO / "tests")
-DOCSTRING_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+REPO: Final = Path(__file__).resolve().parent.parent
+SOURCE_ROOTS: Final = (REPO / "src" / "t2s", REPO / "tests")
+DOCSTRING_OWNERS: Final = (
+    ast.Module,
+    ast.ClassDef,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+)
 
 
 def docstring_lines(source: str) -> tuple[int, ...]:

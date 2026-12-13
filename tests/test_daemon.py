@@ -13,7 +13,9 @@ def test_daemon_socket_is_private(
     monkeypatch.setattr(
         daemon,
         "socket_path",
-        lambda: Path("/tmp") / f"t2s-test-{os.getpid()}-{tmp_path.name}.sock",
+        lambda environment, user_id: (
+            Path("/tmp") / f"t2s-test-{os.getpid()}-{tmp_path.name}.sock"
+        ),
     )
     server = daemon.start_server()
     try:
@@ -26,7 +28,7 @@ def test_daemon_refuses_to_replace_non_socket_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     path = tmp_path / "daemon.sock"
-    monkeypatch.setattr(daemon, "socket_path", lambda: path)
+    monkeypatch.setattr(daemon, "socket_path", lambda environment, user_id: path)
     path.write_text("do not replace", encoding="utf-8")
     with pytest.raises(OSError, match="refusing to replace non-socket path"):
         daemon.start_server()
@@ -39,7 +41,9 @@ def test_daemon_receives_queued_document(
     monkeypatch.setattr(
         daemon,
         "socket_path",
-        lambda: Path("/tmp") / f"t2s-test-{os.getpid()}-{tmp_path.name}.sock",
+        lambda environment, user_id: (
+            Path("/tmp") / f"t2s-test-{os.getpid()}-{tmp_path.name}.sock"
+        ),
     )
     server = daemon.start_server()
     try:

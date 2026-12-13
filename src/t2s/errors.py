@@ -18,7 +18,7 @@ class AudioLoadError:
 @final
 @dataclass(frozen=True, slots=True)
 class PlayerExitError:
-    exit_code: int
+    exit_code: int | None
     standard_error: str
 
 

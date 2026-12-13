@@ -1,12 +1,12 @@
 import os
 import wave
 from pathlib import Path
-from typing import final
+from typing import Final, final
 
-LOG_ENVIRONMENT_VARIABLE: str = "T2S_FAKE_PTTS_LOG"
-FAIL_TEXT_ENVIRONMENT_VARIABLE: str = "T2S_FAKE_PTTS_FAIL_TEXT"
-SAMPLE_RATE: int = 24000
-DURATION_SECONDS: float = 0.5
+LOG_ENVIRONMENT_VARIABLE: Final = "T2S_FAKE_PTTS_LOG"
+FAIL_TEXT_ENVIRONMENT_VARIABLE: Final = "T2S_FAKE_PTTS_FAIL_TEXT"
+SAMPLE_RATE: Final = 24000
+DURATION_SECONDS: Final = 0.5
 
 
 def append_log(line: str) -> None:

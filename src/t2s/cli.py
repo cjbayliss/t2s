@@ -298,14 +298,20 @@ def queued_paragraphs(
         paragraphs = (*paragraphs, *split_paragraphs(text, split_long))
 
 
+def pending_daemon_request(requests: queue.Queue[str]) -> str | None:
+    try:
+        return requests.get_nowait()
+    except queue.Empty:
+        return None
+
+
 def wait_for_daemon_request(server: DaemonServer) -> str | None:
     key_source = io_run(open_key_source())
     try:
         while True:
-            try:
-                return server.requests.get_nowait()
-            except queue.Empty:
-                pass
+            request = pending_daemon_request(server.requests)
+            if request is not None:
+                return request
             if key_source is None:
                 return server.requests.get()
             try:

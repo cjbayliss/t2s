@@ -4,11 +4,12 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Final
 
 import pytest
 from conftest import REPO, Fakes, texts_played, wait_until
 
-pytestmark = pytest.mark.skipif(
+pytestmark: Final = pytest.mark.skipif(
     not hasattr(pty, "openpty"), reason="requires pty support"
 )
 
@@ -128,8 +129,8 @@ def test_playback_error_waits_for_space(fakes: Fakes, tmp_path: Path) -> None:
 
     try:
         assert wait_until(lambda: b"device error" in buffer), bytes(buffer)
-        err = error_log_path.read_text()
-        assert "playback failed" in err
+        error_log_text = error_log_path.read_text()
+        assert "playback failed" in error_log_text
         os.write(master, b" ")
         assert wait_until(
             lambda: (
@@ -158,9 +159,9 @@ def test_corrupt_file_pauses_and_n_skips(fakes: Fakes, tmp_path: Path) -> None:
     try:
         assert wait_until(lambda: b"1/2" in buffer), bytes(buffer)
         assert wait_until(lambda: b"space: retry" in buffer), bytes(buffer)
-        err = error_log_path.read_text()
-        assert "could not render paragraph" in err
-        assert "file does not start with RIFF id" in err
+        error_log_text = error_log_path.read_text()
+        assert "could not render paragraph" in error_log_text
+        assert "file does not start with RIFF id" in error_log_text
         played = texts_played(fakes.say_log, fakes.mpv_log)
         assert "first paragraph with CRASHER inside." not in played
         os.write(master, b"n")

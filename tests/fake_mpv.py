@@ -4,7 +4,7 @@ import socket
 import sys
 import threading
 import time
-from typing import TextIO
+from typing import TextIO, final
 
 
 def file_is_corrupt(path: str) -> bool:
@@ -15,6 +15,7 @@ def file_is_corrupt(path: str) -> bool:
         return False
 
 
+@final
 class Server:
     def __init__(self, socket_path: str) -> None:
         self.lock = threading.Lock()
@@ -25,8 +26,9 @@ class Server:
         self.next_entry_id = 0
         self.append_count = 0
         self.failing: set[int] = set()
-        self.delay = float(os.environ.get("FAKE_MPV_DELAY", "0.05") or 0)
-        self.fail_at = os.environ.get("FAKE_MPV_FAIL_AT")
+        self.delay = float(os.environ.get("FAKE_MPV_DELAY", "0.05"))
+        fail_at_text = os.environ.get("FAKE_MPV_FAIL_AT")
+        self.fail_at = int(fail_at_text) if fail_at_text else None
         self.log_path = os.environ.get("FAKE_MPV_LOG")
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(socket_path)
@@ -56,7 +58,7 @@ class Server:
             self.playlist.append(entry_id)
             self.paths[entry_id] = path
             self.append_count += 1
-            if self.fail_at and self.append_count == int(self.fail_at):
+            if self.fail_at is not None and self.append_count == self.fail_at:
                 self.failing.add(entry_id)
             start = self.playing is None
             if start:

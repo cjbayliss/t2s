@@ -7,16 +7,20 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import final
+from typing import Final, final
 
 import pytest
 
-REPO = Path(__file__).resolve().parent.parent
-os.environ.setdefault("COVERAGE_PROCESS_START", str(REPO / "pyproject.toml"))
-FAKE_SAY_SRC = Path(__file__).resolve().parent / "fake_say.py"
-FAKE_MPV_SRC = Path(__file__).resolve().parent / "fake_mpv.py"
-FAKE_PTTS_SRC = Path(__file__).resolve().parent / "fake_ptts.py"
-FAKE_KOKORO_SRC = Path(__file__).resolve().parent / "fake_kokoro.py"
+REPO: Final = Path(__file__).resolve().parent.parent
+FAKE_SAY_SRC: Final = Path(__file__).resolve().parent / "fake_say.py"
+FAKE_MPV_SRC: Final = Path(__file__).resolve().parent / "fake_mpv.py"
+FAKE_PTTS_SRC: Final = Path(__file__).resolve().parent / "fake_ptts.py"
+FAKE_KOKORO_SRC: Final = Path(__file__).resolve().parent / "fake_kokoro.py"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def coverage_process_start() -> None:
+    os.environ.setdefault("COVERAGE_PROCESS_START", str(REPO / "pyproject.toml"))
 
 
 def wait_until(

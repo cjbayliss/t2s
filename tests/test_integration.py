@@ -3,10 +3,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Final
 
 from conftest import FakePhonon, Fakes, run_t2s
 
-DOC = (
+DOC: Final = (
     "First paragraph has a few words.\n"
     "\n"
     "Second paragraph is here with CRASHER inside.\n"
@@ -14,11 +15,11 @@ DOC = (
     "Third and final paragraph."
 )
 
-PARAGRAPHS = [
+PARAGRAPHS: Final = (
     "First paragraph has a few words.",
     "Second paragraph is here with CRASHER inside.",
     "Third and final paragraph.",
-]
+)
 
 
 def run_doc(
@@ -72,7 +73,7 @@ def test_reads_all_paragraphs_in_order(fakes: Fakes, tmp_path: Path) -> None:
         assert marker in result.stdout
     assert "done" in result.stdout
     assert result.stderr == ""
-    assert fakes.mpv_played_texts() == PARAGRAPHS
+    assert fakes.mpv_played_texts() == list(PARAGRAPHS)
     assert result.stdout.count("- ") >= 3
 
 
@@ -105,7 +106,7 @@ def test_start_flag_skips_earlier_paragraphs(fakes: Fakes, tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     assert "2/3" in result.stdout
     assert "1/3" not in result.stdout
-    assert fakes.mpv_played_texts() == PARAGRAPHS[1:]
+    assert fakes.mpv_played_texts() == list(PARAGRAPHS[1:])
 
 
 def test_start_out_of_range_is_usage_error(fakes: Fakes, tmp_path: Path) -> None:
@@ -218,14 +219,14 @@ def test_cache_reused_across_runs(fakes: Fakes, tmp_path: Path) -> None:
     renders_after_second = fakes.say_log.read_text().splitlines()
 
     assert renders_after_second == renders_after_first
-    assert fakes.mpv_played_texts() == PARAGRAPHS + PARAGRAPHS
+    assert fakes.mpv_played_texts() == list(PARAGRAPHS + PARAGRAPHS)
 
 
 def test_gap_option_preserves_order(fakes: Fakes, tmp_path: Path) -> None:
     result, _ = run_doc(fakes, tmp_path, DOC, "--gap", "150")
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
-    assert fakes.mpv_played_texts() == PARAGRAPHS
+    assert fakes.mpv_played_texts() == list(PARAGRAPHS)
 
 
 def test_width_flag(fakes: Fakes, tmp_path: Path) -> None:
@@ -265,7 +266,7 @@ def test_long_paragraph_display(fakes: Fakes, tmp_path: Path) -> None:
 
 
 def test_split_long_flag(fakes: Fakes, tmp_path: Path) -> None:
-    para = (
+    paragraph = (
         "One two three four five six seven eight. "
         "Nine ten eleven twelve thirteen fourteen fifteen. "
         "Sixteen seventeen eighteen nineteen twenty."
@@ -273,7 +274,7 @@ def test_split_long_flag(fakes: Fakes, tmp_path: Path) -> None:
     result, _ = run_doc(
         fakes,
         tmp_path,
-        para + "\n\nTail paragraph.",
+        paragraph + "\n\nTail paragraph.",
         "--split-long",
         "60",
     )
@@ -292,7 +293,7 @@ def test_phonon_backend_reads_all_paragraphs(
         assert marker in result.stdout
     assert "done" in result.stdout
     assert result.stderr == ""
-    assert fake_phonon.played_texts(fakes.mpv_log) == PARAGRAPHS
+    assert fake_phonon.played_texts(fakes.mpv_log) == list(PARAGRAPHS)
 
 
 def test_phonon_failure_skips_paragraph(
@@ -359,7 +360,7 @@ def test_kokoro_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> No
         assert marker in result.stdout
     assert "done" in result.stdout
     assert result.stderr == ""
-    assert fakes.kokoro_played_texts(fakes.mpv_log) == PARAGRAPHS
+    assert fakes.kokoro_played_texts(fakes.mpv_log) == list(PARAGRAPHS)
     invocations = fakes.kokoro_invocation_lines()
     assert len(invocations) == 3
     model_flag = f"--model\t{kokoro_data / 'kokoro-v1.0.onnx'}"
@@ -391,7 +392,7 @@ def test_kokoro_forwards_voice_and_speed_options(fakes: Fakes, tmp_path: Path) -
     for line in invocations:
         assert "--voice\tbf_emma,af_sarah" in line
         assert "--speed\t1.2" in line
-    assert fakes.kokoro_played_texts(fakes.mpv_log) == PARAGRAPHS
+    assert fakes.kokoro_played_texts(fakes.mpv_log) == list(PARAGRAPHS)
 
 
 def test_kokoro_failure_skips_paragraph(fakes: Fakes, tmp_path: Path) -> None:

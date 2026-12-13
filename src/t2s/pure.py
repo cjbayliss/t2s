@@ -21,9 +21,11 @@ from t2s.errors import (
     SynthesisShutdown,
 )
 
+default_output_rate: Final = 48000
+
 
 def nominal_output_rate(reported_rate: int) -> int:
-    return reported_rate if 8000 <= reported_rate <= 384000 else 48000
+    return reported_rate if 8000 <= reported_rate <= 384000 else default_output_rate
 
 
 def frames_to_bytes(frames: int, channels: int) -> int:
@@ -558,7 +560,11 @@ def playback_failure_message(error: PlaybackError) -> str:
             return f"could not load {file_name}: {rendered}"
         case PlayerExitError(exit_code, standard_error):
             tail = collapsed_detail(standard_error)
-            return f"player exited with code {exit_code}: {tail}"
+            return (
+                f"player exited with code {exit_code}: {tail}"
+                if exit_code is not None
+                else f"player exited with unknown exit code: {tail}"
+            )
         case SimulatedDeviceError():
             return "simulated device error"
 

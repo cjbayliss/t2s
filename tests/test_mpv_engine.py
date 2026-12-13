@@ -2,6 +2,7 @@ import queue
 import sys
 import time
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -19,7 +20,7 @@ from t2s.mpv import (
 )
 from t2s.pure import StreamCrashed, StreamFinished
 
-FAKE_MPV = Path(__file__).resolve().parent / "fake_mpv.py"
+FAKE_MPV: Final = Path(__file__).resolve().parent / "fake_mpv.py"
 
 
 def make_fake_engine() -> MpvEngine:

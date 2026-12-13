@@ -6,6 +6,8 @@ from pathlib import Path
 from t2s.app import App, restart_if_stalled
 from t2s.engines import (
     StreamEngine,
+    default_data_format,
+    detect_output_rate,
     engine_current_index,
     engine_play,
     engine_prime,
@@ -65,8 +67,8 @@ def make_wav(tmp_path: Path, name: str, payload: bytes) -> Path:
 
 
 def drain(engine: StreamEngine, count: int) -> list[bytes]:
-    gen = pull(engine)
-    return [next(gen) for _ in range(count)]
+    chunks = pull(engine)
+    return [next(chunks) for _ in range(count)]
 
 
 def pop_event(engine: StreamEngine) -> EngineEvent | None:
@@ -247,11 +249,11 @@ def test_fail_at_counts_starts_not_paragraphs(tmp_path: Path) -> None:
 
 
 def test_prime_without_chain_is_ignored(tmp_path: Path) -> None:
-    a = make_wav(tmp_path, "a.raw", b"\x01\x02")
-    c = make_wav(tmp_path, "c.raw", b"\x05\x06")
+    first_wav = make_wav(tmp_path, "a.raw", b"\x01\x02")
+    third_wav = make_wav(tmp_path, "c.raw", b"\x05\x06")
     engine = make_raw_engine(chunk_bytes=2)
-    io_run(engine_play(engine, 0, a))
-    io_run(engine_prime(engine, 2, c))
+    io_run(engine_play(engine, 0, first_wav))
+    io_run(engine_prime(engine, 2, third_wav))
     drain(engine, 3)
     engine_events = events(engine)
     assert not any(isinstance(e, StreamChained) for e in engine_events)
@@ -272,16 +274,12 @@ def test_gap_bytes_matches_engine_math() -> None:
 
 
 def test_detect_output_rate() -> None:
-    from t2s.engines import detect_output_rate
-
     rate = io_run(detect_output_rate())
     assert isinstance(rate, int) and 8000 <= rate <= 384000
     assert io_run(detect_output_rate()) == rate
 
 
 def test_default_data_format_matches_device() -> None:
-    from t2s.engines import default_data_format, detect_output_rate
-
     rate = io_run(detect_output_rate())
     assert io_run(default_data_format()) == f"LEI16@{rate}"
 

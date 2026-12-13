@@ -37,6 +37,7 @@ from t2s.pure import (
     StreamCrashed,
     StreamStarted,
     StreamState,
+    default_output_rate,
     engine_choice,
     gap_bytes,
     nominal_output_rate,
@@ -47,8 +48,8 @@ from t2s.pure import (
 )
 
 
-def probe_output_rate() -> IO[int]:
-    def probed() -> int:
+def probe_output_rate() -> IO[int | None]:
+    def probed() -> int | None:
         property_default_output_device = 0x644F7574
         property_nominal_sample_rate = 0x6E737274
         scope_output = 0x6F7574
@@ -81,7 +82,7 @@ def probe_output_rate() -> IO[int]:
                 selector: int,
                 size: int,
                 ctype: type[ctypes.c_uint32] | type[ctypes.c_double],
-            ) -> int:
+            ) -> int | None:
                 address = _PropertyAddress(selector, scope_output, 0)
                 data_size = ctypes.c_uint32(size)
                 value = ctype()
@@ -93,7 +94,7 @@ def probe_output_rate() -> IO[int]:
                     ctypes.byref(data_size),
                     ctypes.byref(value),
                 )
-                return int(value.value) if status == 0 else 0
+                return int(value.value) if status == 0 else None
 
             device_id = _get_property(
                 1, property_default_output_device, 4, ctypes.c_uint32
@@ -102,15 +103,19 @@ def probe_output_rate() -> IO[int]:
                 return _get_property(
                     device_id, property_nominal_sample_rate, 8, ctypes.c_double
                 )
-            return 0
+            return None
         except OSError, AttributeError:
-            return 0
+            return None
 
     return io(probed)
 
 
 def detect_output_rate() -> IO[int]:
-    return io_map(probe_output_rate(), nominal_output_rate)
+    def detected() -> int:
+        rate = io_run(probe_output_rate())
+        return nominal_output_rate(rate) if rate is not None else default_output_rate
+
+    return io(detected)
 
 
 def default_data_format() -> IO[str]:
@@ -368,8 +373,8 @@ def make_test_engine(
     environment_variables = environment if environment is not None else {}
     return make_stream_engine(
         gap_milliseconds=gap_milliseconds,
-        fail_at=int(environment_variables.get("T2S_TEST_PLAY_FAIL_AT", "0") or 0),
-        delay=float(environment_variables.get("T2S_TEST_PLAY_DELAY", "0.05") or 0),
+        fail_at=int(environment_variables.get("T2S_TEST_PLAY_FAIL_AT", "0")),
+        delay=float(environment_variables.get("T2S_TEST_PLAY_DELAY", "0.05")),
         log_path=environment_variables.get("T2S_TEST_PLAY_LOG"),
         drain=True,
     )

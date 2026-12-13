@@ -3,6 +3,7 @@ import sys
 import time
 import wave
 from pathlib import Path
+from typing import Final
 
 import pytest
 from conftest import wait_until
@@ -25,7 +26,7 @@ from t2s.synthesis import (
     stop_worker,
 )
 
-FAKE_SAY = Path(__file__).resolve().parent / "fake_say.py"
+FAKE_SAY: Final = Path(__file__).resolve().parent / "fake_say.py"
 
 
 def spawn_worker(

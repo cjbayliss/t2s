@@ -4,6 +4,7 @@ import socket
 import stat
 import tempfile
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import final
@@ -17,18 +18,18 @@ class DaemonServer:
     requests: queue.Queue[str]
 
 
-def socket_path() -> Path:
-    runtime_directory = os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())
-    candidate = Path(runtime_directory) / f"t2s-{os.getuid()}.sock"
+def socket_path(environment: Mapping[str, str], user_id: int) -> Path:
+    runtime_directory = environment.get("XDG_RUNTIME_DIR", tempfile.gettempdir())
+    candidate = Path(runtime_directory) / f"t2s-{user_id}.sock"
     return (
         candidate
         if len(os.fsencode(candidate)) < 100
-        else Path(tempfile.gettempdir()) / f"t2s-{os.getuid()}.sock"
+        else Path(tempfile.gettempdir()) / f"t2s-{user_id}.sock"
     )
 
 
 def start_server() -> DaemonServer:
-    path = socket_path()
+    path = socket_path(os.environ, os.getuid())
     try:
         path_status = path.lstat()
     except FileNotFoundError:
@@ -39,10 +40,8 @@ def start_server() -> DaemonServer:
         probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             probe.connect(str(path))
-        except ConnectionRefusedError:
+        except ConnectionRefusedError, FileNotFoundError:
             path.unlink(missing_ok=True)
-        except FileNotFoundError:
-            pass
         else:
             raise OSError(f"a t2s daemon is already listening at {path}")
         finally:
@@ -74,7 +73,7 @@ def receive_requests(listener: socket.socket, requests: queue.Queue[str]) -> Non
 
 def send_request(text: str) -> None:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.connect(str(socket_path()))
+        connection.connect(str(socket_path(os.environ, os.getuid())))
         connection.sendall(text.encode("utf-8"))
         connection.shutdown(socket.SHUT_WR)
 
