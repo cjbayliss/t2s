@@ -31,7 +31,7 @@ def run_doc(
     doc = tmp_path / "doc.txt"
     doc.write_text(text)
     cache = tmp_path / "cache"
-    arguments = [str(doc), "--cache-dir", str(cache), *extra]
+    arguments = [str(doc), "--cache-dir", str(cache), "-B", "say", *extra]
     result = run_t2s(arguments, fakes, environment_extra=environment_extra)
     return result, cache
 
@@ -91,7 +91,7 @@ def test_mpv_pins_core_audio_flags_only_on_macos(fakes: Fakes, tmp_path: Path) -
 def test_stdin_pipeline(fakes: Fakes, tmp_path: Path) -> None:
     cache = tmp_path / "cache"
     result = run_t2s(
-        ["--cache-dir", str(cache)],
+        ["--cache-dir", str(cache), "-B", "say"],
         fakes,
         input=b"Piped in.\n\nSecond piped.\n",
     )
@@ -128,7 +128,7 @@ def test_empty_input_errors(fakes: Fakes, tmp_path: Path) -> None:
 
 def test_empty_stdin_errors(fakes: Fakes, tmp_path: Path) -> None:
     cache = tmp_path / "cache"
-    result = run_t2s(["--cache-dir", str(cache)], fakes, input=b"")
+    result = run_t2s(["--cache-dir", str(cache), "-B", "say"], fakes, input=b"")
     assert result.returncode == 1
     assert "no text" in result.stderr
 
@@ -190,8 +190,8 @@ def test_corrupt_cache_file_degrades_noninteractive(
     )
     assert result.returncode == 1, result.stderr
     assert "Traceback" not in result.stderr
-    assert "playback failed" in result.stderr
-    assert "unrecognized file format" in result.stderr
+    assert "could not render paragraph" in result.stderr
+    assert "file does not start with RIFF id" in result.stderr
     assert "continuing with next paragraph" in result.stderr
     played = fakes.mpv_played_texts()
     assert played[0] == PARAGRAPHS[0]
@@ -203,7 +203,7 @@ def test_cache_reused_across_runs(fakes: Fakes, tmp_path: Path) -> None:
     doc = tmp_path / "doc.txt"
     doc.write_text(DOC)
     cache = tmp_path / "cache"
-    arguments = [str(doc), "--cache-dir", str(cache)]
+    arguments = [str(doc), "--cache-dir", str(cache), "-B", "say"]
 
     run_t2s(arguments, fakes)
     deadline = time.monotonic() + 5
@@ -372,7 +372,7 @@ def test_kokoro_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> No
         assert voices_flag in line
         assert "--lang\ten-us" in line
         assert "--speed\t1.0" in line
-        assert "--voice\t" not in line
+        assert "--voice\tbf_emma,af_sarah" in line
 
 
 def test_kokoro_forwards_voice_and_speed_options(fakes: Fakes, tmp_path: Path) -> None:

@@ -32,6 +32,8 @@ def spawn(
                 sys.executable,
                 "-m",
                 "t2s",
+                "-B",
+                "say",
                 "--backend-bin",
                 fakes.say_binary,
                 "--cache-dir",
@@ -155,10 +157,10 @@ def test_corrupt_file_pauses_and_n_skips(fakes: Fakes, tmp_path: Path) -> None:
 
     try:
         assert wait_until(lambda: b"1/2" in buffer), bytes(buffer)
-        assert wait_until(lambda: b"device error" in buffer), bytes(buffer)
+        assert wait_until(lambda: b"space: retry" in buffer), bytes(buffer)
         err = error_log_path.read_text()
-        assert "playback failed" in err
-        assert "unrecognized file format" in err
+        assert "could not render paragraph" in err
+        assert "file does not start with RIFF id" in err
         played = texts_played(fakes.say_log, fakes.mpv_log)
         assert "first paragraph with CRASHER inside." not in played
         os.write(master, b"n")
