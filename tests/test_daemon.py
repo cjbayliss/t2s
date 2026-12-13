@@ -29,7 +29,7 @@ def test_daemon_socket_is_private(
             try:
                 assert stat.S_IMODE(server.socket_path.stat().st_mode) == 0o600
             finally:
-                daemon.stop_server(server)
+                io_run(daemon.stop_server(server))
         case _:
             raise AssertionError("expected the daemon server to start")
 
@@ -67,7 +67,7 @@ def test_daemon_receives_queued_document(
                     case _:
                         raise AssertionError("expected the request to be delivered")
             finally:
-                daemon.stop_server(server)
+                io_run(daemon.stop_server(server))
         case _:
             raise AssertionError("expected the daemon server to start")
 

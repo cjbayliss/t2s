@@ -46,9 +46,6 @@ class Fakes:
     mpv_log: Path
     mpv_args_log: Path
 
-    def played_texts(self) -> list[str]:
-        return texts_played(self.say_log, self.mpv_log)
-
     def mpv_played_texts(self) -> list[str]:
         return texts_played(self.say_log, self.mpv_log)
 

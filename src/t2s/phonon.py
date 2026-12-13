@@ -196,20 +196,23 @@ def load_phonon_model(
             if settings.duration_delta is not None
             else None
         )
-        model: PhononSpeechModel = ptts.TTS(
-            settings.model,
-            device=settings.device,
-            quant=settings.quant,
-            voice=settings.voice,
-            temperature=settings.temperature,
-            seed=settings.seed,
-            cfg_coef=settings.cfg_coef,
-            eos_threshold=settings.eos_threshold,
-            lang=settings.lang,
-            rewrites=settings.rewrites,
-            conditions=conditions,
-            voice_catalog=settings.voice_catalog,
-        )
+        try:
+            model: PhononSpeechModel = ptts.TTS(
+                settings.model,
+                device=settings.device,
+                quant=settings.quant,
+                voice=settings.voice,
+                temperature=settings.temperature,
+                seed=settings.seed,
+                cfg_coef=settings.cfg_coef,
+                eos_threshold=settings.eos_threshold,
+                lang=settings.lang,
+                rewrites=settings.rewrites,
+                conditions=conditions,
+                voice_catalog=settings.voice_catalog,
+            )
+        except Exception as error:
+            return PhononSynthesisError(f"{type(error).__name__}: {error}")
         return model
 
     return io(loaded)

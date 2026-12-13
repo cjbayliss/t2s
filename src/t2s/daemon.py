@@ -4,10 +4,10 @@ import socket
 import stat
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import final
+from typing import Final, final
 
 from t2s.errors import (
     DaemonAlreadyListening,
@@ -18,6 +18,8 @@ from t2s.errors import (
     DaemonUnreachable,
 )
 from t2s.monads import IO, Failure, Result, Success, io
+
+maximum_socket_path_bytes: Final = 100
 
 
 @final
@@ -44,7 +46,7 @@ def socket_path(runtime_directory: Path, user_id: int) -> Path:
     candidate = runtime_directory / f"t2s-{user_id}.sock"
     return (
         candidate
-        if len(os.fsencode(candidate)) < 100
+        if len(os.fsencode(candidate)) < maximum_socket_path_bytes
         else Path(tempfile.gettempdir()) / f"t2s-{user_id}.sock"
     )
 
@@ -121,8 +123,15 @@ def receive_requests(listener: socket.socket, requests: queue.Queue[str]) -> Non
             chunks: list[bytes] = []
             while chunk := connection.recv(65536):
                 chunks.append(chunk)
-            if chunks:
-                requests.put(b"".join(chunks).decode("utf-8", "replace"))
+            if (request := decoded_request(chunks)) is not None:
+                requests.put(request)
+
+
+def decoded_request(chunks: Sequence[bytes]) -> str | None:
+    try:
+        return b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def send_request(text: str) -> IO[Result[None, DaemonFailure]]:
@@ -147,6 +156,9 @@ def deliver_request(text: str, path: Path) -> Result[None, DaemonFailure]:
     return Success(None)
 
 
-def stop_server(server: DaemonServer) -> None:
-    server.listener.close()
-    server.socket_path.unlink(missing_ok=True)
+def stop_server(server: DaemonServer) -> IO[None]:
+    def stopped() -> None:
+        server.listener.close()
+        server.socket_path.unlink(missing_ok=True)
+
+    return io(stopped)

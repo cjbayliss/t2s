@@ -184,7 +184,7 @@ def send_ipc_command(
 
 def ipc_int_field(message: IpcMessage, key: str) -> int | None:
     value = message.get(key)
-    return value if isinstance(value, int) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def ipc_str_field(message: IpcMessage, key: str) -> str | None:
@@ -257,6 +257,7 @@ def reset_mpv_state(state: MpvState) -> MpvState:
         pending=(),
         suppressed=frozenset(),
         primed_played=(),
+        current_entry_id=None,
         current_index=None,
     )
 
@@ -335,16 +336,12 @@ def start_mpv_process(engine: MpvEngine) -> IO[MpvStartup]:
             modify_reference(
                 engine.state,
                 lambda current: replace(
-                    current,
+                    reset_mpv_state(current),
                     process=process,
                     socket_directory=socket_directory,
                     socket_path=socket_path,
                     command_connection=command_connection,
                     event_connection=event_connection,
-                    pending=(),
-                    suppressed=frozenset(),
-                    primed_played=(),
-                    current_index=None,
                 ),
             )
         )

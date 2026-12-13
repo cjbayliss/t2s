@@ -1,3 +1,4 @@
+import ctypes
 import queue
 import threading
 import time
@@ -48,22 +49,21 @@ from t2s.pure import (
 )
 
 
+@final
+class _PropertyAddress(ctypes.Structure):
+    _fields_ = [
+        ("selector", ctypes.c_uint32),
+        ("scope", ctypes.c_uint32),
+        ("element", ctypes.c_uint32),
+    ]
+
+
 def probe_output_rate() -> IO[int | None]:
     def probed() -> int | None:
         property_default_output_device = 0x644F7574
         property_nominal_sample_rate = 0x6E737274
         scope_output = 0x6F7574
         try:
-            import ctypes
-
-            @final
-            class _PropertyAddress(ctypes.Structure):
-                _fields_ = [
-                    ("selector", ctypes.c_uint32),
-                    ("scope", ctypes.c_uint32),
-                    ("element", ctypes.c_uint32),
-                ]
-
             core_audio = ctypes.CDLL(
                 "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"
             )

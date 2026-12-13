@@ -287,43 +287,46 @@ def serve_daemon_requests(arguments: Arguments, first_text: str | None) -> IO[in
                 return io_run(report_startup_error(daemon_start_error(failure)))
             case Success(server):
                 try:
-                    return daemon_loop(arguments, server, first_text)
+                    return io_run(daemon_loop(arguments, server, first_text))
                 finally:
-                    stop_server(server)
+                    io_run(stop_server(server))
 
     return io(started)
 
 
 def daemon_loop(
     arguments: Arguments, server: DaemonServer, first_text: str | None
-) -> int:
-    pending_text: str | None = first_text
-    start_index = arguments.start
-    exit_code = 0
-    try:
-        while True:
-            if pending_text is None:
-                pending_text = wait_for_daemon_request(server)
+) -> IO[int]:
+    def looped() -> int:
+        pending_text: str | None = first_text
+        start_index = arguments.start
+        exit_code = 0
+        try:
+            while True:
                 if pending_text is None:
-                    return exit_code
-                start_index = 1
-            paragraphs = split_paragraphs(pending_text, arguments.split_long)
-            pending_text = None
-            paragraphs = (
-                *paragraphs,
-                *queued_paragraphs(server.requests, arguments.split_long),
-            )
-            app_arguments = replace(arguments, file="-", start=start_index)
-            match io_run(prepare_paragraphs(app_arguments, paragraphs)):
-                case Failure(error):
-                    exit_code = max(exit_code, io_run(report_startup_error(error)))
-                case Success(app):
-                    code, quit_requested = io_run(run_session(app))
-                    if quit_requested:
-                        return 130 if code == 130 else max(exit_code, code)
-                    exit_code = max(exit_code, code)
-    except KeyboardInterrupt:
-        return 130
+                    pending_text = io_run(wait_for_daemon_request(server))
+                    if pending_text is None:
+                        return exit_code
+                    start_index = 1
+                paragraphs = split_paragraphs(pending_text, arguments.split_long)
+                pending_text = None
+                paragraphs = (
+                    *paragraphs,
+                    *queued_paragraphs(server.requests, arguments.split_long),
+                )
+                app_arguments = replace(arguments, file="-", start=start_index)
+                match io_run(prepare_paragraphs(app_arguments, paragraphs)):
+                    case Failure(error):
+                        exit_code = max(exit_code, io_run(report_startup_error(error)))
+                    case Success(app):
+                        code, quit_requested = io_run(run_session(app))
+                        if quit_requested:
+                            return 130 if code == 130 else max(exit_code, code)
+                        exit_code = max(exit_code, code)
+        except KeyboardInterrupt:
+            return 130
+
+    return io(looped)
 
 
 def queued_paragraphs(
@@ -345,56 +348,75 @@ def pending_daemon_request(requests: queue.Queue[str]) -> str | None:
         return None
 
 
-def wait_for_daemon_request(server: DaemonServer) -> str | None:
-    key_source = io_run(open_key_source())
-    try:
-        while True:
-            request = pending_daemon_request(server.requests)
-            if request is not None:
-                return request
-            if key_source is None:
-                return server.requests.get()
-            try:
-                ready, _, _ = select.select([key_source.file_descriptor], [], [], 0.1)
-            except OSError, ValueError:
-                continue
-            if key_source.file_descriptor not in ready:
-                continue
-            try:
-                keys = os.read(key_source.file_descriptor, 256)
-            except OSError:
-                continue
-            if any(key in keys for key in (b"q", b"Q", b"\x03", b"\x04")):
-                return None
-    finally:
-        io_run(restore_key_source(key_source))
+def wait_for_daemon_request(server: DaemonServer) -> IO[str | None]:
+    def waited() -> str | None:
+        key_source = io_run(open_key_source())
+        try:
+            while True:
+                request = pending_daemon_request(server.requests)
+                if request is not None:
+                    return request
+                if key_source is None:
+                    return server.requests.get()
+                try:
+                    ready, _, _ = select.select(
+                        [key_source.file_descriptor], [], [], 0.1
+                    )
+                except OSError, ValueError:
+                    continue
+                if key_source.file_descriptor not in ready:
+                    continue
+                try:
+                    keys = os.read(key_source.file_descriptor, 256)
+                except OSError:
+                    continue
+                if any(key in keys for key in (b"q", b"Q", b"\x03", b"\x04")):
+                    return None
+        finally:
+            io_run(restore_key_source(key_source))
+
+    return io(waited)
 
 
 def read_document(arguments: Arguments) -> IO[Result[str, StartupError]]:
     def read() -> Result[str, StartupError]:
         if arguments.file == "-":
-            return read_standard_input()
+            return io_run(read_standard_input())
         try:
-            return Success(
-                Path(arguments.file).read_text(encoding="utf-8", errors="replace")
-            )
+            return Success(Path(arguments.file).read_text(encoding="utf-8"))
         except OSError as exception:
             return unreadable_document(arguments.file, exception)
+        except UnicodeDecodeError as exception:
+            return undecodable_document(arguments.file, exception)
 
     return io(read)
 
 
-def read_standard_input() -> Result[str, StartupError]:
-    if sys.stdin.isatty():
-        return Failure(
-            StartupError(
-                message=(
-                    "t2s: no input - pass a file path or pipe text (see t2s --help)"
-                ),
-                exit_code=2,
+def read_standard_input() -> IO[Result[str, StartupError]]:
+    def read_result() -> Result[str, StartupError]:
+        if sys.stdin.isatty():
+            return Failure(
+                StartupError(
+                    message=(
+                        "t2s: no input - pass a file path or pipe text (see t2s --help)"
+                    ),
+                    exit_code=2,
+                )
             )
-        )
-    return Success(sys.stdin.read())
+        try:
+            return Success(sys.stdin.read())
+        except UnicodeDecodeError as exception:
+            return undecodable_document("-", exception)
+
+    return io(read_result)
+
+
+def undecodable_document(
+    name: str, exception: UnicodeDecodeError
+) -> Failure[StartupError]:
+    return Failure(
+        StartupError(message=f"t2s: cannot decode {name}: {exception}", exit_code=2)
+    )
 
 
 def unreadable_document(name: str, exception: OSError) -> Failure[StartupError]:
@@ -447,6 +469,30 @@ def prepare_paragraphs(
                     message=(
                         f"t2s: --speed {arguments.speed} is out of range "
                         f"({minimum_speed} to {maximum_speed})"
+                    ),
+                    exit_code=2,
+                )
+            )
+        )
+    if arguments.ahead < 0:
+        return io_pure(
+            Failure(
+                StartupError(
+                    message=(
+                        f"t2s: --ahead {arguments.ahead} is out of range "
+                        "(must be 0 or more)"
+                    ),
+                    exit_code=2,
+                )
+            )
+        )
+    if arguments.gap_milliseconds < 0:
+        return io_pure(
+            Failure(
+                StartupError(
+                    message=(
+                        f"t2s: --gap {arguments.gap_milliseconds} is out of range "
+                        "(must be 0 or more)"
                     ),
                     exit_code=2,
                 )

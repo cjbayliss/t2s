@@ -124,8 +124,8 @@ def make_worker(
                 keys=tuple(keys),
                 cache_directory=cache_directory,
                 synthesis_plan=synthesis_plan,
-                ahead=max(0, ahead),
-                gap_milliseconds=max(0, gap_milliseconds),
+                ahead=ahead,
+                gap_milliseconds=gap_milliseconds,
                 state=state,
             )
         ),

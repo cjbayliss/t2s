@@ -61,6 +61,7 @@ from t2s.pure import (
     ClearFailure,
     Effect,
     Effects,
+    EngineChoice,
     EngineEvent,
     Note,
     PlayOutcome,
@@ -106,7 +107,7 @@ playback_stall_timeout_seconds: Final = 2.0
 @dataclass(frozen=True, slots=True)
 class Arguments:
     file: str
-    backend: str
+    backend: Backend
     backend_options: tuple[str, ...]
     backend_binary: str | None
     width: int
@@ -116,12 +117,27 @@ class Arguments:
     cache_directory: str | None
     cache_limit_megabytes: float
     gap_milliseconds: int
-    player: str
+    player: EngineChoice
     speed: float
     run_mode: RunMode = "foreground"
 
 
+def backend_from_namespace(raw: str) -> Backend:
+    match raw:
+        case "say" | "phonon" | "kokoro" as backend:
+            return backend
+    raise AssertionError(f"argparse restricts --backend choices, got '{raw}'")
+
+
+def player_from_namespace(raw: str) -> EngineChoice:
+    match raw:
+        case "mpv" | "test" as player:
+            return player
+    raise AssertionError(f"argparse restricts --player choices, got '{raw}'")
+
+
 type RunMode = Literal["foreground", "daemon", "client"]
+type Backend = Literal["say", "phonon", "kokoro"]
 
 
 def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Arguments:
@@ -136,7 +152,7 @@ def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Argumen
     return Arguments(
         file=namespace_arguments.file,
         run_mode=run_mode,
-        backend=namespace_arguments.backend,
+        backend=backend_from_namespace(namespace_arguments.backend),
         backend_options=tuple(
             backend_options
             if backend_options is not None
@@ -152,7 +168,7 @@ def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Argumen
         cache_directory=namespace_arguments.cache_directory,
         cache_limit_megabytes=namespace_arguments.cache_limit_megabytes,
         gap_milliseconds=namespace_arguments.gap,
-        player=namespace_arguments.player,
+        player=player_from_namespace(namespace_arguments.player),
         speed=namespace_arguments.speed,
     )
 
@@ -213,18 +229,21 @@ type StartupPlan = tuple[SynthesisPlan, tuple[str, ...]]
 def synthesis_startup(
     arguments: Arguments, environment: Mapping[str, str]
 ) -> IO[Result[StartupPlan, StartupError]]:
-    match arguments.backend:
-        case "say":
-            backend_binary = resolve_backend_binary(
-                arguments.backend, arguments.backend_binary, environment
-            )
-            return io_map(
-                default_data_format(), say_startup_plan(arguments, backend_binary)
-            )
-        case "phonon":
-            if arguments.backend_binary is not None:
-                return io_pure(
-                    Failure(
+    def planned() -> Result[StartupPlan, StartupError]:
+        match arguments.backend:
+            case "say":
+                backend_binary = resolve_backend_binary(
+                    arguments.backend, arguments.backend_binary, environment
+                )
+                return io_run(
+                    io_map(
+                        default_data_format(),
+                        say_startup_plan(arguments, backend_binary),
+                    )
+                )
+            case "phonon":
+                if arguments.backend_binary is not None:
+                    return Failure(
                         StartupError(
                             message=(
                                 "t2s: --backend-bin does not apply"
@@ -233,31 +252,27 @@ def synthesis_startup(
                             exit_code=2,
                         )
                     )
-                )
-            return result_bind_io(
-                parse_phonon_settings(arguments.backend_options),
-                phonon_startup_plan(arguments),
-            )
-        case "kokoro":
-            backend_binary = resolve_backend_binary(
-                arguments.backend, arguments.backend_binary, environment
-            )
-            match parse_kokoro_settings(arguments.backend_options):
-                case Failure(error):
-                    return io_pure(Failure(error))
-                case Success(kokoro_settings):
-                    return kokoro_startup_plan(
-                        arguments, backend_binary, environment, kokoro_settings
-                    )
-        case _:
-            return io_pure(
-                Failure(
-                    StartupError(
-                        message=f"t2s: unknown backend '{arguments.backend}'",
-                        exit_code=2,
+                return io_run(
+                    result_bind_io(
+                        parse_phonon_settings(arguments.backend_options),
+                        phonon_startup_plan(arguments),
                     )
                 )
-            )
+            case "kokoro":
+                backend_binary = resolve_backend_binary(
+                    arguments.backend, arguments.backend_binary, environment
+                )
+                match parse_kokoro_settings(arguments.backend_options):
+                    case Failure(error):
+                        return Failure(error)
+                    case Success(kokoro_settings):
+                        return io_run(
+                            kokoro_startup_plan(
+                                arguments, backend_binary, environment, kokoro_settings
+                            )
+                        )
+
+    return io(planned)
 
 
 def say_startup_plan(
@@ -323,8 +338,11 @@ def kokoro_startup_plan(
 def build_app(
     arguments: Arguments, paragraphs: tuple[str, ...]
 ) -> IO[Result[App, StartupError]]:
+    def prepared() -> Result[StartupPlan, StartupError]:
+        return io_run(synthesis_startup(arguments, os.environ))
+
     return io_bind(
-        synthesis_startup(arguments, os.environ),
+        io(prepared),
         lambda started: assembled_app(arguments, paragraphs, started),
     )
 
@@ -338,8 +356,8 @@ def assembled_app(
         case Failure(error):
             return io_pure(Failure(error))
         case Success((synthesis_plan, backend_key_material)):
-            return io_pure(
-                built_app(arguments, paragraphs, synthesis_plan, backend_key_material)
+            return built_app(
+                arguments, paragraphs, synthesis_plan, backend_key_material
             )
 
 
@@ -348,52 +366,57 @@ def built_app(
     paragraphs: tuple[str, ...],
     synthesis_plan: SynthesisPlan,
     backend_key_material: tuple[str, ...],
-) -> Result[App, StartupError]:
-    choice = engine_choice(arguments.player)
-    gap_milliseconds = baked_gap_milliseconds(
-        arguments.gap_milliseconds, arguments.speed, choice
-    )
-    key_material = (
-        (*backend_key_material, f"gap={gap_milliseconds}")
-        if gap_milliseconds > 0
-        else backend_key_material
-    )
-    cache_keys = tuple(cache_key(key_material, paragraph) for paragraph in paragraphs)
-    cache_directory = resolve_cache_directory(
-        arguments.cache_directory, os.environ, Path.home()
-    )
-    cache_directory.mkdir(parents=True, exist_ok=True)
-    io_run(prune_cache(cache_directory, arguments.cache_limit_megabytes))
-    synthesis_worker = io_run(
-        make_worker(
-            paragraphs,
-            cache_keys,
-            cache_directory,
-            synthesis_plan,
-            ahead=arguments.ahead,
-            gap_milliseconds=gap_milliseconds,
+) -> IO[Result[App, StartupError]]:
+    def built() -> Result[App, StartupError]:
+        choice = engine_choice(arguments.player)
+        gap_milliseconds = baked_gap_milliseconds(
+            arguments.gap_milliseconds, arguments.speed, choice
         )
-    )
-    engine = io_run(
-        make_engine(
-            arguments.player,
-            ("mpv",),
-            arguments.gap_milliseconds,
-            os.environ,
-            speed=arguments.speed,
+        key_material = (
+            (*backend_key_material, f"gap={gap_milliseconds}")
+            if gap_milliseconds > 0
+            else backend_key_material
         )
-    )
-    return Success(
-        App(
-            paragraphs=paragraphs,
-            start_index=arguments.start - 1,
-            width=arguments.width,
-            use_ansi=sys.stdout.isatty(),
-            key_source=io_run(open_key_source()),
-            synthesis_worker=synthesis_worker,
-            engine=engine,
+        cache_keys = tuple(
+            cache_key(key_material, paragraph) for paragraph in paragraphs
         )
-    )
+        cache_directory = resolve_cache_directory(
+            arguments.cache_directory, os.environ, Path.home()
+        )
+        cache_directory.mkdir(parents=True, exist_ok=True)
+        io_run(prune_cache(cache_directory, arguments.cache_limit_megabytes))
+        synthesis_worker = io_run(
+            make_worker(
+                paragraphs,
+                cache_keys,
+                cache_directory,
+                synthesis_plan,
+                ahead=arguments.ahead,
+                gap_milliseconds=gap_milliseconds,
+            )
+        )
+        engine = io_run(
+            make_engine(
+                arguments.player,
+                ("mpv",),
+                arguments.gap_milliseconds,
+                os.environ,
+                speed=arguments.speed,
+            )
+        )
+        return Success(
+            App(
+                paragraphs=paragraphs,
+                start_index=arguments.start - 1,
+                width=arguments.width,
+                use_ansi=sys.stdout.isatty(),
+                key_source=io_run(open_key_source()),
+                synthesis_worker=synthesis_worker,
+                engine=engine,
+            )
+        )
+
+    return io(built)
 
 
 def open_app(
