@@ -6,6 +6,7 @@ from functools import reduce
 from itertools import accumulate, chain
 from operator import attrgetter
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final, Literal, final
 
 from t2s.errors import (
@@ -346,6 +347,7 @@ def stream_next_chunk(
 
 type PlayMode = Literal["playing", "paused", "stopped"]
 type PlayOutcome = Literal["playing", "paused", "failed"]
+type SessionPhase = Literal["running", "completed", "quit"]
 
 
 @final
@@ -354,10 +356,9 @@ class AppState:
     index: int
     paragraph_count: int
     mode: PlayMode = "stopped"
-    running: bool = True
+    phase: SessionPhase = "running"
     had_errors: bool = False
     interactive: bool = False
-    quit_requested: bool = False
 
 
 @final
@@ -426,12 +427,8 @@ def handle_key(
     state: AppState, key: str, engine_index: int | None = None
 ) -> tuple[AppState, Effects]:
     match key:
-        case "q" | "Q" | "\x03":
-            return replace(state, running=False, quit_requested=True), (
-                Note(f"stopped at {state.index + 1}/{state.paragraph_count}"),
-            )
-        case "\x04":
-            return replace(state, running=False, quit_requested=True), (
+        case "q" | "Q" | "\x03" | "\x04":
+            return replace(state, phase="quit"), (
                 Note(f"stopped at {state.index + 1}/{state.paragraph_count}"),
             )
         case " ":
@@ -494,7 +491,7 @@ def handle_engine_event(
                 return next_state, ()
             if index + 1 < state.paragraph_count:
                 return next_state, (TryPlay(index + 1),)
-            return replace(next_state, running=False), (
+            return replace(next_state, phase="completed"), (
                 Note(done_message(state.paragraph_count, next_state.had_errors)),
             )
         case StreamChained(index):
@@ -519,7 +516,7 @@ def advance(state: AppState, *, after_error: bool = False) -> tuple[AppState, Ef
     next_index = state.index + 1
     if next_index < state.paragraph_count:
         return state, (TryPlay(next_index),)
-    return replace(state, running=False), (
+    return replace(state, phase="completed"), (
         Note(done_message(state.paragraph_count, after_error or state.had_errors)),
     )
 
@@ -607,7 +604,9 @@ def baked_gap_milliseconds(
     return round(gap_milliseconds / speed)
 
 
-default_backend_binaries: Final = {"kokoro": "kokoro-tts"}
+default_backend_binaries: Final[Mapping[str, str]] = MappingProxyType(
+    {"kokoro": "kokoro-tts"}
+)
 
 
 def resolve_backend_binary(

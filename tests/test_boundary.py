@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from t2s.app import Arguments, arguments_from_namespace
+from t2s.app import Arguments, RunMode, arguments_from_namespace
 from t2s.cli import build_parser, prepare_app, queued_paragraphs
 from t2s.monads import Failure, io_run
 from t2s.pure import (
@@ -31,6 +31,7 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
         gap_milliseconds=1000,
         player="mpv",
         speed=1.0,
+        run_mode="foreground",
     )
     say_defaults = arguments_from_namespace(build_parser().parse_args(["-B", "say"]))
     assert say_defaults.backend_options == ()
@@ -81,21 +82,22 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
         gap_milliseconds=150,
         player="test",
         speed=1.75,
+        run_mode="foreground",
     )
 
 
 @pytest.mark.parametrize(
-    ("option", "daemon", "client"),
+    ("option", "run_mode"),
     [
-        ("-d", True, False),
-        ("--daemon", True, False),
-        ("-c", False, True),
-        ("--client", False, True),
+        ("-d", "daemon"),
+        ("--daemon", "daemon"),
+        ("-c", "client"),
+        ("--client", "client"),
     ],
 )
-def test_daemon_mode_options(option: str, daemon: bool, client: bool) -> None:
+def test_daemon_mode_options(option: str, run_mode: RunMode) -> None:
     arguments = arguments_from_namespace(build_parser().parse_args([option]))
-    assert (arguments.daemon, arguments.client) == (daemon, client)
+    assert arguments.run_mode == run_mode
 
 
 def test_daemon_batches_queued_documents_as_paragraphs() -> None:

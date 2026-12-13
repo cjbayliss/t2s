@@ -21,7 +21,15 @@ from t2s.app import (
 )
 from t2s.daemon import DaemonServer, send_request, start_server, stop_server
 from t2s.effects import print_error
-from t2s.errors import StartupError
+from t2s.errors import (
+    DaemonAlreadyListening,
+    DaemonFailure,
+    DaemonListenFailed,
+    DaemonPathNotASocket,
+    DaemonRuntimeDirectoryInvalid,
+    DaemonUnreachable,
+    StartupError,
+)
 from t2s.monads import (
     IO,
     Failure,
@@ -184,26 +192,61 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def main_effect(arguments: Arguments) -> IO[int]:
-    if arguments.daemon:
-        return io_bind(
-            read_daemon_document(arguments),
-            lambda document: start_daemon(arguments, document),
-        )
-    if arguments.client:
-        return io_bind(
-            read_document(arguments),
-            lambda document: queue_document(document),
-        )
-    return io_bind(read_document(arguments), play_document(arguments))
+    match arguments.run_mode:
+        case "daemon":
+            return io_bind(
+                read_daemon_document(arguments),
+                lambda document: start_daemon(arguments, document),
+            )
+        case "client":
+            return io_bind(
+                read_document(arguments),
+                lambda document: queue_document(document),
+            )
+        case "foreground":
+            return io_bind(read_document(arguments), play_document(arguments))
 
 
-def read_daemon_document(arguments: Arguments) -> IO[Result[str, StartupError]]:
-    return io(
-        lambda: (
-            Success("")
-            if arguments.file == "-" and sys.stdin.isatty()
-            else io_run(read_document(arguments))
-        )
+def read_daemon_document(
+    arguments: Arguments,
+) -> IO[Result[str, StartupError] | None]:
+    def read() -> Result[str, StartupError] | None:
+        if arguments.file == "-" and sys.stdin.isatty():
+            return None
+        match io_run(read_document(arguments)):
+            case Failure(error):
+                return Failure(error)
+            case Success(""):
+                return None
+            case Success(text):
+                return Success(text)
+
+    return io(read)
+
+
+def daemon_failure_detail(failure: DaemonFailure) -> str:
+    match failure:
+        case DaemonRuntimeDirectoryInvalid(value):
+            return f"invalid XDG_RUNTIME_DIR '{value}'"
+        case DaemonPathNotASocket(path):
+            return f"refusing to replace non-socket path {path}"
+        case DaemonAlreadyListening(path):
+            return f"a t2s daemon is already listening at {path}"
+        case DaemonListenFailed(_, detail) | DaemonUnreachable(_, detail):
+            return detail
+
+
+def daemon_start_error(failure: DaemonFailure) -> StartupError:
+    return StartupError(
+        message=f"t2s: cannot start daemon: {daemon_failure_detail(failure)}",
+        exit_code=2,
+    )
+
+
+def daemon_contact_error(failure: DaemonFailure) -> StartupError:
+    return StartupError(
+        message=f"t2s: cannot contact daemon: {daemon_failure_detail(failure)}",
+        exit_code=2,
     )
 
 
@@ -214,50 +257,47 @@ def queue_document(document: Result[str, StartupError]) -> IO[int]:
         case Success(text):
 
             def queued() -> int:
-                try:
-                    send_request(text)
-                except OSError as exception:
-                    return io_run(
-                        report_startup_error(
-                            StartupError(
-                                message=f"t2s: cannot contact daemon: {exception}",
-                                exit_code=2,
-                            )
+                match io_run(send_request(text)):
+                    case Failure(failure):
+                        return io_run(
+                            report_startup_error(daemon_contact_error(failure))
                         )
-                    )
-                return 0
+                    case Success(None):
+                        return 0
 
             return io(queued)
 
 
-def start_daemon(arguments: Arguments, document: Result[str, StartupError]) -> IO[int]:
+def start_daemon(
+    arguments: Arguments, document: Result[str, StartupError] | None
+) -> IO[int]:
     match document:
+        case None:
+            return serve_daemon_requests(arguments, None)
         case Failure(error):
             return report_startup_error(error)
         case Success(text):
+            return serve_daemon_requests(arguments, text)
 
-            def started() -> int:
+
+def serve_daemon_requests(arguments: Arguments, first_text: str | None) -> IO[int]:
+    def started() -> int:
+        match io_run(start_server()):
+            case Failure(failure):
+                return io_run(report_startup_error(daemon_start_error(failure)))
+            case Success(server):
                 try:
-                    server = start_server()
-                except OSError as exception:
-                    return io_run(
-                        report_startup_error(
-                            StartupError(
-                                message=f"t2s: cannot start daemon: {exception}",
-                                exit_code=2,
-                            )
-                        )
-                    )
-                try:
-                    return daemon_loop(arguments, server, text)
+                    return daemon_loop(arguments, server, first_text)
                 finally:
                     stop_server(server)
 
-            return io(started)
+    return io(started)
 
 
-def daemon_loop(arguments: Arguments, server: DaemonServer, first_text: str) -> int:
-    pending_text: str | None = first_text or None
+def daemon_loop(
+    arguments: Arguments, server: DaemonServer, first_text: str | None
+) -> int:
+    pending_text: str | None = first_text
     start_index = arguments.start
     exit_code = 0
     try:

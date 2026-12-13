@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 from typing import final
 
 
@@ -77,3 +78,44 @@ type SynthesisError = (
 class StartupError:
     message: str
     exit_code: int
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DaemonPathNotASocket:
+    path: Path
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DaemonAlreadyListening:
+    path: Path
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DaemonUnreachable:
+    path: Path
+    detail: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DaemonListenFailed:
+    path: Path
+    detail: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DaemonRuntimeDirectoryInvalid:
+    value: str
+
+
+type DaemonFailure = (
+    DaemonPathNotASocket
+    | DaemonAlreadyListening
+    | DaemonUnreachable
+    | DaemonListenFailed
+    | DaemonRuntimeDirectoryInvalid
+)

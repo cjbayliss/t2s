@@ -1,3 +1,4 @@
+import builtins
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import reduce
@@ -11,7 +12,7 @@ from typing import (
     get_type_hints,
 )
 
-from t2s.errors import PhononSynthesisError, StartupError
+from t2s.errors import PhononSynthesisError, StartupError, SynthesisError
 from t2s.monads import (
     IO,
     Failure,
@@ -75,25 +76,25 @@ def unparsable_value(
 def parse_field_value(
     backend_name: str, name: str, annotation: object, raw: str
 ) -> Result[str | float | int, StartupError]:
-    unwrapped = unwrap_optional(annotation)
-    if unwrapped is str:
-        return Success(raw)
-    if unwrapped is float:
-        try:
-            return Success(float(raw))
-        except ValueError:
-            return Failure(unparsable_value(backend_name, name, raw, "a number"))
-    if unwrapped is int:
-        try:
-            return Success(int(raw))
-        except ValueError:
-            return Failure(unparsable_value(backend_name, name, raw, "an integer"))
-    return Failure(
-        StartupError(
-            message=f"t2s: {backend_name} option '{name}' has an unsupported type",
-            exit_code=2,
-        )
-    )
+    match unwrap_optional(annotation):
+        case builtins.str:
+            return Success(raw)
+        case builtins.float:
+            try:
+                return Success(float(raw))
+            except ValueError:
+                return Failure(unparsable_value(backend_name, name, raw, "a number"))
+        case builtins.int:
+            try:
+                return Success(int(raw))
+            except ValueError:
+                return Failure(unparsable_value(backend_name, name, raw, "an integer"))
+        case _:
+            unsupported_type = StartupError(
+                message=f"t2s: {backend_name} option '{name}' has an unsupported type",
+                exit_code=2,
+            )
+            return Failure(unsupported_type)
 
 
 def parse_phonon_settings(
@@ -179,15 +180,17 @@ def apply_phonon_override(
             raise AssertionError(f"phonon option '{key}' has an unsupported type")
 
 
-def load_phonon_model(settings: PhononSettings) -> IO[PhononSpeechModel]:
-    def loaded() -> PhononSpeechModel:
+def load_phonon_model(
+    settings: PhononSettings,
+) -> IO[PhononSpeechModel | PhononSynthesisError]:
+    def loaded() -> PhononSpeechModel | PhononSynthesisError:
         try:
             import ptts
         except ImportError as error:
-            raise PhononSynthesisError(
+            return PhononSynthesisError(
                 "ptts is not installed - install it with: pip install t2s[phonon] "
                 f"({error})"
-            ) from error
+            )
         conditions: dict[str, str | float] | None = (
             {"duration_delta": settings.duration_delta}
             if settings.duration_delta is not None
@@ -227,15 +230,28 @@ def make_phonon_plan(settings: PhononSettings) -> IO[PhononPlan]:
     )
 
 
-def phonon_render(plan: PhononPlan, text: str, path: Path) -> IO[None]:
-    def rendered() -> None:
-        model = io_run(read_reference(plan.model))
-        if model is None:
-            model = io_run(load_phonon_model(plan.settings))
-            io_run(write_reference(plan.model, model))
-        try:
-            model.save(str(path), text, voice=plan.settings.voice)
-        except Exception as error:
-            raise PhononSynthesisError(f"{type(error).__name__}: {error}") from error
+def saved_phonon_audio(
+    model: PhononSpeechModel, plan: PhononPlan, text: str, path: Path
+) -> SynthesisError | None:
+    try:
+        model.save(str(path), text, voice=plan.settings.voice)
+    except Exception as error:
+        return PhononSynthesisError(f"{type(error).__name__}: {error}")
+    return None
+
+
+def phonon_render(plan: PhononPlan, text: str, path: Path) -> IO[SynthesisError | None]:
+    def rendered() -> SynthesisError | None:
+        stored_model = io_run(read_reference(plan.model))
+        match stored_model:
+            case None:
+                match io_run(load_phonon_model(plan.settings)):
+                    case PhononSynthesisError() as error:
+                        return error
+                    case loaded_model:
+                        io_run(write_reference(plan.model, loaded_model))
+                        return saved_phonon_audio(loaded_model, plan, text, path)
+            case model:
+                return saved_phonon_audio(model, plan, text, path)
 
     return io(rendered)

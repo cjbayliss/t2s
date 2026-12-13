@@ -98,8 +98,10 @@ def test_plan_renders_paragraphs_with_a_single_model_load(
 ) -> None:
     settings = unwrapped(parse_phonon_settings(("voice=Easton",)))
     plan = io_run(make_phonon_plan(settings))
-    io_run(phonon_render(plan, "first paragraph", tmp_path / "one.wav"))
-    io_run(phonon_render(plan, "second paragraph", tmp_path / "two.wav"))
+    first_error = io_run(phonon_render(plan, "first paragraph", tmp_path / "one.wav"))
+    second_error = io_run(phonon_render(plan, "second paragraph", tmp_path / "two.wav"))
+    assert first_error is None
+    assert second_error is None
     assert len(fake_phonon.load_lines()) == 1
     assert len(fake_phonon.saved_lines()) == 2
     assert fake_phonon.lines().count("voice\tEaston") == 2
@@ -115,10 +117,12 @@ def test_binding_failure_becomes_phonon_synthesis_error(
 ) -> None:
     monkeypatch.setenv("T2S_FAKE_PTTS_FAIL_TEXT", "jinx")
     plan = io_run(make_phonon_plan(unwrapped(parse_phonon_settings(()))))
-    with pytest.raises(PhononSynthesisError) as raised:
-        io_run(phonon_render(plan, "a jinxed paragraph", tmp_path / "x.wav"))
-    assert "phonon refused" in raised.value.detail
-    assert "jinxed paragraph" in raised.value.detail
+    match io_run(phonon_render(plan, "a jinxed paragraph", tmp_path / "x.wav")):
+        case PhononSynthesisError(detail=detail):
+            assert "phonon refused" in detail
+            assert "jinxed paragraph" in detail
+        case _:
+            pytest.fail("expected a phonon synthesis error")
 
 
 def test_missing_ptts_module_reports_install_hint(
@@ -126,9 +130,11 @@ def test_missing_ptts_module_reports_install_hint(
 ) -> None:
     monkeypatch.setitem(sys.modules, "ptts", None)
     plan = io_run(make_phonon_plan(unwrapped(parse_phonon_settings(()))))
-    with pytest.raises(PhononSynthesisError) as raised:
-        io_run(phonon_render(plan, "hello", tmp_path / "x.wav"))
-    assert "pip install t2s[phonon]" in raised.value.detail
+    match io_run(phonon_render(plan, "hello", tmp_path / "x.wav")):
+        case PhononSynthesisError(detail=detail):
+            assert "pip install t2s[phonon]" in detail
+        case _:
+            pytest.fail("expected a phonon synthesis error")
 
 
 @pytest.mark.skipif(
@@ -138,5 +144,6 @@ def test_missing_ptts_module_reports_install_hint(
 def test_real_model_smoke(tmp_path: Path) -> None:
     settings = unwrapped(parse_phonon_settings(()))
     plan = io_run(make_phonon_plan(settings))
-    io_run(phonon_render(plan, "Hello from Phonon.", tmp_path / "smoke.wav"))
+    error = io_run(phonon_render(plan, "Hello from Phonon.", tmp_path / "smoke.wav"))
+    assert error is None
     assert (tmp_path / "smoke.wav").stat().st_size > 0

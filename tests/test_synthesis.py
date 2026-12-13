@@ -71,7 +71,7 @@ def test_append_gap_silence_extends_the_audio(tmp_path: Path) -> None:
         wav.setsampwidth(2)
         wav.setframerate(8000)
         wav.writeframes(b"\x01\x02" * 800)
-    assert synthesis.append_gap_silence(path, 300) is None
+    assert io_run(synthesis.append_gap_silence(path, 300)) is None
     with wave.open(str(path), "rb") as wav:
         assert wav.getnframes() == 800 + 2400
         assert wav.readframes(800) == b"\x01\x02" * 800
@@ -79,7 +79,7 @@ def test_append_gap_silence_extends_the_audio(tmp_path: Path) -> None:
 
 
 def test_append_gap_silence_reports_unreadable_audio(tmp_path: Path) -> None:
-    error = synthesis.append_gap_silence(tmp_path / "missing.wav", 300)
+    error = io_run(synthesis.append_gap_silence(tmp_path / "missing.wav", 300))
     assert isinstance(error, GapSilenceError)
 
 

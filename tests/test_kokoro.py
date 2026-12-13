@@ -29,7 +29,11 @@ def test_parse_kokoro_settings_defaults() -> None:
 
 def test_parse_kokoro_settings_overrides() -> None:
     assert parse_kokoro_settings(
-        ("voice=bf_emma,af_sarah", "lang=en-gb", "speed=1.5")
+        (
+            "voice=bf_emma,af_sarah",
+            "lang=en-gb",
+            "speed=1.5",
+        )
     ) == Success(
         KokoroSettings(
             voice="bf_emma,af_sarah",
@@ -111,7 +115,7 @@ def test_download_kokoro_file_copies_url_contents(tmp_path: Path) -> None:
     source = tmp_path / "source.onnx"
     source.write_bytes(b"model bytes")
     target = tmp_path / "nested" / "kokoro-v1.0.onnx"
-    match download_kokoro_file(target, source.as_uri(), "model"):
+    match io_run(download_kokoro_file(target, source.as_uri(), "model")):
         case Success(downloaded):
             assert downloaded == target
         case _:
@@ -123,7 +127,7 @@ def test_download_kokoro_file_copies_url_contents(tmp_path: Path) -> None:
 def test_download_kokoro_file_reports_missing_source(tmp_path: Path) -> None:
     target = tmp_path / "kokoro-v1.0.onnx"
     missing = tmp_path / "missing.onnx"
-    match download_kokoro_file(target, missing.as_uri(), "model"):
+    match io_run(download_kokoro_file(target, missing.as_uri(), "model")):
         case Failure(error):
             assert "could not download the kokoro model" in error.message
         case _:

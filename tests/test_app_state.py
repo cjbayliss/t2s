@@ -5,6 +5,7 @@ from t2s.pure import (
     Note,
     PlayMode,
     RestartPlayer,
+    SessionPhase,
     StopStream,
     StreamChained,
     StreamCrashed,
@@ -25,19 +26,17 @@ def state(
     index: int = 0,
     paragraph_count: int = 3,
     mode: PlayMode = "stopped",
-    running: bool = True,
+    phase: SessionPhase = "running",
     had_errors: bool = False,
     interactive: bool = True,
-    quit_requested: bool = False,
 ) -> AppState:
     return AppState(
         index=index,
         paragraph_count=paragraph_count,
         mode=mode,
-        running=running,
+        phase=phase,
         had_errors=had_errors,
         interactive=interactive,
-        quit_requested=quit_requested,
     )
 
 
@@ -45,20 +44,18 @@ def test_q_quits_with_position_note() -> None:
     next_state, effects = handle_key(
         state(index=1, paragraph_count=5, mode="playing"), "q"
     )
-    assert next_state == state(
-        index=1, paragraph_count=5, mode="playing", running=False, quit_requested=True
-    )
+    assert next_state == state(index=1, paragraph_count=5, mode="playing", phase="quit")
     assert effects == (Note("stopped at 2/5"),)
 
 
 def test_ctrl_c_quits_like_q() -> None:
     next_state, _ = handle_key(state(mode="playing"), "\x03")
-    assert next_state == state(mode="playing", running=False, quit_requested=True)
+    assert next_state == state(mode="playing", phase="quit")
 
 
 def test_ctrl_d_quits_like_q() -> None:
     next_state, _ = handle_key(state(mode="playing"), "\x04")
-    assert next_state == state(mode="playing", running=False, quit_requested=True)
+    assert next_state == state(mode="playing", phase="quit")
 
 
 def test_space_pauses_a_running_stream() -> None:
@@ -165,7 +162,7 @@ def test_finished_last_paragraph_finishes_the_document() -> None:
     next_state, effects = handle_engine_event(
         state(index=2, mode="playing"), StreamFinished(2, False)
     )
-    assert next_state == state(index=2, mode="playing", running=False)
+    assert next_state == state(index=2, mode="playing", phase="completed")
     assert effects == (Note("done - 3 paragraphs"),)
 
 
@@ -245,7 +242,7 @@ def test_apply_play_outcome_failed_skips_to_next() -> None:
 
 def test_apply_play_outcome_failed_on_last_finishes_with_errors() -> None:
     next_state, effects = apply_play_outcome(state(paragraph_count=1), 0, "failed")
-    assert next_state == state(paragraph_count=1, running=False, had_errors=True)
+    assert next_state == state(paragraph_count=1, phase="completed", had_errors=True)
     assert effects == (Note("done (with errors)"),)
 
 
@@ -257,7 +254,7 @@ def test_skip_chain_is_loop_free() -> None:
         next_state, effects = apply_play_outcome(next_state, effects[0].index, "failed")
     assert tried == [1, 2, 3]
     assert effects == (Note("done (with errors)"),)
-    assert not next_state.running
+    assert next_state.phase == "completed"
     assert next_state.had_errors
 
 
@@ -269,7 +266,7 @@ def test_advance_from_a_stopped_state_tries_the_next_paragraph() -> None:
 
 def test_advance_at_the_end_finishes() -> None:
     next_state, effects = advance(state(index=2))
-    assert next_state == state(index=2, running=False)
+    assert next_state == state(index=2, phase="completed")
     assert effects == (Note("done - 3 paragraphs"),)
 
 

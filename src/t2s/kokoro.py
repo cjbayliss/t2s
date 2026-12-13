@@ -5,9 +5,18 @@ from functools import reduce
 from pathlib import Path
 from typing import Final, final, get_type_hints
 
-from t2s.effects import print_error
+from t2s.effects import path_exists, print_error
 from t2s.errors import StartupError
-from t2s.monads import IO, Failure, Result, Success, io, io_run
+from t2s.monads import (
+    IO,
+    Failure,
+    Result,
+    Success,
+    io,
+    io_bind,
+    io_map,
+    io_pure,
+)
 from t2s.phonon import parse_field_value
 
 model_file_name: Final = "kokoro-v1.0.onnx"
@@ -118,60 +127,77 @@ class KokoroFiles:
     voices: Path
 
 
-def download_kokoro_file(path: Path, url: str, name: str) -> Result[Path, StartupError]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial_path = path.with_name(path.name + download_suffix)
-    try:
-        urllib.request.urlretrieve(url, partial_path)
-    except OSError as error:
-        partial_path.unlink(missing_ok=True)
-        return Failure(
-            StartupError(
-                message=(
-                    f"t2s: could not download the kokoro {name} from {url}: {error}"
-                ),
-                exit_code=1,
+def download_kokoro_file(
+    path: Path, url: str, name: str
+) -> IO[Result[Path, StartupError]]:
+    def downloaded() -> Result[Path, StartupError]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial_path = path.with_name(path.name + download_suffix)
+        try:
+            urllib.request.urlretrieve(url, partial_path)
+        except OSError as error:
+            partial_path.unlink(missing_ok=True)
+            return Failure(
+                StartupError(
+                    message=(
+                        f"t2s: could not download the kokoro {name} from {url}: {error}"
+                    ),
+                    exit_code=1,
+                )
             )
+        partial_path.replace(path)
+        return Success(path)
+
+    return io(downloaded)
+
+
+def ensured_kokoro_file(
+    path: Path, url: str, name: str
+) -> IO[Result[Path, StartupError]]:
+    def continued(exists: bool) -> IO[Result[Path, StartupError]]:
+        if exists:
+            return io_pure(Success(path))
+        return io_bind(
+            print_error(f"t2s: downloading kokoro {name} to {path}"),
+            lambda _: download_kokoro_file(path, url, name),
         )
-    partial_path.replace(path)
-    return Success(path)
+
+    return io_bind(path_exists(path), continued)
+
+
+def kokoro_files_from(
+    model_file: Path, voices_result: Result[Path, StartupError]
+) -> Result[KokoroFiles, StartupError]:
+    match voices_result:
+        case Success(voices_path):
+            return Success(KokoroFiles(model=model_file, voices=voices_path))
+        case Failure(error):
+            return Failure(error)
 
 
 def ensure_kokoro_files(
     settings: KokoroSettings, data_directory: Path
 ) -> IO[Result[KokoroFiles, StartupError]]:
-    def ensured() -> Result[KokoroFiles, StartupError]:
-        desired: tuple[tuple[Path, str, str], ...] = (
-            (
-                Path(settings.model)
-                if settings.model
-                else data_directory / model_file_name,
-                model_url,
-                "model",
-            ),
-            (
-                Path(settings.voices)
-                if settings.voices
-                else data_directory / voices_file_name,
-                voices_url,
-                "voices",
-            ),
-        )
-        files: list[Path] = []
-        for path, url, name in desired:
-            if path.exists():
-                files.append(path)
-                continue
-            io_run(print_error(f"t2s: downloading kokoro {name} to {path}"))
-            match download_kokoro_file(path, url, name):
-                case Failure(error):
-                    return Failure(error)
-                case Success(downloaded):
-                    files.append(downloaded)
-        model_path, voices_path = files
-        return Success(KokoroFiles(model=model_path, voices=voices_path))
+    model_path = (
+        Path(settings.model) if settings.model else data_directory / model_file_name
+    )
+    voices_path = (
+        Path(settings.voices) if settings.voices else data_directory / voices_file_name
+    )
 
-    return io(ensured)
+    def continued_model(
+        model_result: Result[Path, StartupError],
+    ) -> IO[Result[KokoroFiles, StartupError]]:
+        match model_result:
+            case Failure(error):
+                return io_pure(Failure(error))
+            case Success(model_file):
+                return io_map(
+                    ensured_kokoro_file(voices_path, voices_url, "voices"),
+                    lambda voices_result: kokoro_files_from(model_file, voices_result),
+                )
+
+    return io_bind(ensured_kokoro_file(model_path, model_url, "model"), continued_model)
 
 
 def kokoro_command(

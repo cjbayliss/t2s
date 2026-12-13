@@ -68,7 +68,7 @@ def make_wav(tmp_path: Path, name: str, payload: bytes) -> Path:
 
 def drain(engine: StreamEngine, count: int) -> list[bytes]:
     chunks = pull(engine)
-    return [next(chunks) for _ in range(count)]
+    return [io_run(next(chunks)) for _ in range(count)]
 
 
 def pop_event(engine: StreamEngine) -> EngineEvent | None:
@@ -363,7 +363,7 @@ def test_gap_inserts_silence_between_paragraphs(tmp_path: Path) -> None:
     io_run(engine_prime(engine, 1, second))
 
     chunks = pull(engine)
-    joined = b"".join(next(chunks) for _ in range(60))
+    joined = b"".join(io_run(next(chunks)) for _ in range(60))
 
     body = (b"\x01\x02" * 3) + bytes(expected_gap) + (b"\x03\x04" * 2)
     assert joined.startswith(body)

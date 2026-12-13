@@ -270,14 +270,17 @@ def publish_stepped(
     return continue_with
 
 
-def pull(engine: StreamEngine) -> Iterator[bytes]:
+def pull(engine: StreamEngine) -> Iterator[IO[bytes]]:
     while not io_run(cell_closed(engine)):
-        chunk = io_run(next_chunk(engine, engine.chunk_bytes))
-        yield chunk if chunk is not None else b"\x00" * engine.chunk_bytes
+        yield io_map(
+            next_chunk(engine, engine.chunk_bytes),
+            lambda chunk: chunk if chunk is not None else b"\x00" * engine.chunk_bytes,
+        )
 
 
 def drain_loop(engine: StreamEngine) -> None:
-    for _ in pull(engine):
+    for effect in pull(engine):
+        io_run(effect)
         if engine.delay:
             io_run(sleep(engine.delay))
 

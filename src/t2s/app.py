@@ -9,7 +9,7 @@ import tty
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, final
+from typing import Final, Literal, final
 
 from t2s.effects import path_exists, print_error, print_line
 from t2s.engines import (
@@ -27,6 +27,8 @@ from t2s.engines import (
 )
 from t2s.errors import StartupError, SynthesisError
 from t2s.kokoro import (
+    KokoroFiles,
+    KokoroSettings,
     ensure_kokoro_files,
     kokoro_command,
     parse_kokoro_settings,
@@ -45,9 +47,15 @@ from t2s.monads import (
     io_run,
     make_reference,
     read_reference,
+    result_bind_io,
     write_reference,
 )
-from t2s.phonon import make_phonon_plan, parse_phonon_settings
+from t2s.phonon import (
+    PhononPlan,
+    PhononSettings,
+    make_phonon_plan,
+    parse_phonon_settings,
+)
 from t2s.pure import (
     AppState,
     ClearFailure,
@@ -110,16 +118,24 @@ class Arguments:
     gap_milliseconds: int
     player: str
     speed: float
-    daemon: bool = False
-    client: bool = False
+    run_mode: RunMode = "foreground"
+
+
+type RunMode = Literal["foreground", "daemon", "client"]
 
 
 def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Arguments:
     backend_options = namespace_arguments.backend_options
+    run_mode: RunMode = (
+        "daemon"
+        if namespace_arguments.daemon
+        else "client"
+        if namespace_arguments.client
+        else "foreground"
+    )
     return Arguments(
         file=namespace_arguments.file,
-        daemon=namespace_arguments.daemon,
-        client=namespace_arguments.client,
+        run_mode=run_mode,
         backend=namespace_arguments.backend,
         backend_options=tuple(
             backend_options
@@ -148,6 +164,18 @@ class KeySource:
     restore: tuple[int | list[bytes | int], ...]
     close_file_descriptor: bool
     pending: Reference[bytes]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class KeySelectionFailed:
+    pass
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class KeyReadFailed:
+    pass
 
 
 def open_key_source() -> IO[KeySource | None]:
@@ -179,139 +207,193 @@ def open_key_source() -> IO[KeySource | None]:
     return io(opened)
 
 
+type StartupPlan = tuple[SynthesisPlan, tuple[str, ...]]
+
+
 def synthesis_startup(
     arguments: Arguments, environment: Mapping[str, str]
-) -> Result[tuple[SynthesisPlan, tuple[str, ...]], StartupError]:
+) -> IO[Result[StartupPlan, StartupError]]:
     match arguments.backend:
         case "say":
             backend_binary = resolve_backend_binary(
                 arguments.backend, arguments.backend_binary, environment
             )
-            data_format = io_run(default_data_format())
-            plan = SayPlan(
-                command=say_command(
-                    backend_binary, arguments.backend_options, data_format
-                )
+            return io_map(
+                default_data_format(), say_startup_plan(arguments, backend_binary)
             )
-            return Success((plan, (*arguments.backend_options, data_format)))
         case "phonon":
             if arguments.backend_binary is not None:
-                return Failure(
-                    StartupError(
-                        message=(
-                            "t2s: --backend-bin does not apply to the phonon backend"
-                        ),
-                        exit_code=2,
-                    )
-                )
-            match parse_phonon_settings(arguments.backend_options):
-                case Failure(error):
-                    return Failure(error)
-                case Success(settings):
-                    return Success(
-                        (
-                            io_run(make_phonon_plan(settings)),
-                            arguments.backend_options,
+                return io_pure(
+                    Failure(
+                        StartupError(
+                            message=(
+                                "t2s: --backend-bin does not apply"
+                                " to the phonon backend"
+                            ),
+                            exit_code=2,
                         )
                     )
+                )
+            return result_bind_io(
+                parse_phonon_settings(arguments.backend_options),
+                phonon_startup_plan(arguments),
+            )
         case "kokoro":
             backend_binary = resolve_backend_binary(
                 arguments.backend, arguments.backend_binary, environment
             )
             match parse_kokoro_settings(arguments.backend_options):
                 case Failure(error):
-                    return Failure(error)
+                    return io_pure(Failure(error))
                 case Success(kokoro_settings):
-                    data_directory = resolve_kokoro_data_directory(
-                        environment, Path.home()
+                    return kokoro_startup_plan(
+                        arguments, backend_binary, environment, kokoro_settings
                     )
-                    match io_run(ensure_kokoro_files(kokoro_settings, data_directory)):
-                        case Failure(error):
-                            return Failure(error)
-                        case Success(files):
-                            kokoro_plan = KokoroPlan(
-                                command=kokoro_command(
-                                    backend_binary, kokoro_settings, files
-                                )
-                            )
-                            return Success(
-                                (
-                                    kokoro_plan,
-                                    (
-                                        *arguments.backend_options,
-                                        str(files.model),
-                                        str(files.voices),
-                                    ),
-                                )
-                            )
         case _:
-            return Failure(
-                StartupError(
-                    message=f"t2s: unknown backend '{arguments.backend}'",
-                    exit_code=2,
+            return io_pure(
+                Failure(
+                    StartupError(
+                        message=f"t2s: unknown backend '{arguments.backend}'",
+                        exit_code=2,
+                    )
                 )
             )
+
+
+def say_startup_plan(
+    arguments: Arguments, backend_binary: str
+) -> Callable[[str], Result[StartupPlan, StartupError]]:
+    def planned(data_format: str) -> Result[StartupPlan, StartupError]:
+        plan = SayPlan(
+            command=say_command(backend_binary, arguments.backend_options, data_format)
+        )
+        return Success((plan, (*arguments.backend_options, data_format)))
+
+    return planned
+
+
+def phonon_startup_plan(
+    arguments: Arguments,
+) -> Callable[[PhononSettings], IO[StartupPlan]]:
+    def continue_with(settings: PhononSettings) -> IO[StartupPlan]:
+        def planned(plan: PhononPlan) -> StartupPlan:
+            return (plan, arguments.backend_options)
+
+        return io_map(make_phonon_plan(settings), planned)
+
+    return continue_with
+
+
+def kokoro_startup_plan(
+    arguments: Arguments,
+    backend_binary: str,
+    environment: Mapping[str, str],
+    kokoro_settings: KokoroSettings,
+) -> IO[Result[StartupPlan, StartupError]]:
+    data_directory = resolve_kokoro_data_directory(environment, Path.home())
+
+    def continue_with_files(
+        files: Result[KokoroFiles, StartupError],
+    ) -> Result[StartupPlan, StartupError]:
+        match files:
+            case Failure(error):
+                return Failure(error)
+            case Success(kokoro_files):
+                plan = KokoroPlan(
+                    command=kokoro_command(
+                        backend_binary, kokoro_settings, kokoro_files
+                    )
+                )
+                return Success(
+                    (
+                        plan,
+                        (
+                            *arguments.backend_options,
+                            str(kokoro_files.model),
+                            str(kokoro_files.voices),
+                        ),
+                    )
+                )
+
+    return io_map(
+        ensure_kokoro_files(kokoro_settings, data_directory), continue_with_files
+    )
 
 
 def build_app(
     arguments: Arguments, paragraphs: tuple[str, ...]
 ) -> IO[Result[App, StartupError]]:
-    def built() -> Result[App, StartupError]:
-        environment = os.environ
-        match synthesis_startup(arguments, environment):
-            case Failure(error):
-                return Failure(error)
-            case Success(started):
-                synthesis_plan, backend_key_material = started
-        choice = engine_choice(arguments.player)
-        gap_milliseconds = baked_gap_milliseconds(
-            arguments.gap_milliseconds, arguments.speed, choice
-        )
-        key_material = (
-            (*backend_key_material, f"gap={gap_milliseconds}")
-            if gap_milliseconds > 0
-            else backend_key_material
-        )
-        cache_keys = tuple(
-            cache_key(key_material, paragraph) for paragraph in paragraphs
-        )
-        cache_directory = resolve_cache_directory(
-            arguments.cache_directory, os.environ, Path.home()
-        )
-        cache_directory.mkdir(parents=True, exist_ok=True)
-        io_run(prune_cache(cache_directory, arguments.cache_limit_megabytes))
-        synthesis_worker = io_run(
-            make_worker(
-                paragraphs,
-                cache_keys,
-                cache_directory,
-                synthesis_plan,
-                ahead=arguments.ahead,
-                gap_milliseconds=gap_milliseconds,
-            )
-        )
-        engine = io_run(
-            make_engine(
-                arguments.player,
-                ("mpv",),
-                arguments.gap_milliseconds,
-                environment,
-                speed=arguments.speed,
-            )
-        )
-        return Success(
-            App(
-                paragraphs=paragraphs,
-                start_index=arguments.start - 1,
-                width=arguments.width,
-                use_ansi=sys.stdout.isatty(),
-                key_source=io_run(open_key_source()),
-                synthesis_worker=synthesis_worker,
-                engine=engine,
-            )
-        )
+    return io_bind(
+        synthesis_startup(arguments, os.environ),
+        lambda started: assembled_app(arguments, paragraphs, started),
+    )
 
-    return io(built)
+
+def assembled_app(
+    arguments: Arguments,
+    paragraphs: tuple[str, ...],
+    started: Result[StartupPlan, StartupError],
+) -> IO[Result[App, StartupError]]:
+    match started:
+        case Failure(error):
+            return io_pure(Failure(error))
+        case Success((synthesis_plan, backend_key_material)):
+            return io_pure(
+                built_app(arguments, paragraphs, synthesis_plan, backend_key_material)
+            )
+
+
+def built_app(
+    arguments: Arguments,
+    paragraphs: tuple[str, ...],
+    synthesis_plan: SynthesisPlan,
+    backend_key_material: tuple[str, ...],
+) -> Result[App, StartupError]:
+    choice = engine_choice(arguments.player)
+    gap_milliseconds = baked_gap_milliseconds(
+        arguments.gap_milliseconds, arguments.speed, choice
+    )
+    key_material = (
+        (*backend_key_material, f"gap={gap_milliseconds}")
+        if gap_milliseconds > 0
+        else backend_key_material
+    )
+    cache_keys = tuple(cache_key(key_material, paragraph) for paragraph in paragraphs)
+    cache_directory = resolve_cache_directory(
+        arguments.cache_directory, os.environ, Path.home()
+    )
+    cache_directory.mkdir(parents=True, exist_ok=True)
+    io_run(prune_cache(cache_directory, arguments.cache_limit_megabytes))
+    synthesis_worker = io_run(
+        make_worker(
+            paragraphs,
+            cache_keys,
+            cache_directory,
+            synthesis_plan,
+            ahead=arguments.ahead,
+            gap_milliseconds=gap_milliseconds,
+        )
+    )
+    engine = io_run(
+        make_engine(
+            arguments.player,
+            ("mpv",),
+            arguments.gap_milliseconds,
+            os.environ,
+            speed=arguments.speed,
+        )
+    )
+    return Success(
+        App(
+            paragraphs=paragraphs,
+            start_index=arguments.start - 1,
+            width=arguments.width,
+            use_ansi=sys.stdout.isatty(),
+            key_source=io_run(open_key_source()),
+            synthesis_worker=synthesis_worker,
+            engine=engine,
+        )
+    )
 
 
 def open_app(
@@ -471,7 +553,7 @@ def run_session(app: App) -> IO[tuple[int, bool]]:
         code = 0
         try:
             state = io_run(interpret(app, state, (TryPlay(state.index),)))
-            while state.running:
+            while state.phase == "running":
                 state = io_run(tick(app, state))
             code = 1 if state.had_errors else 0
         except KeyboardInterrupt:
@@ -485,7 +567,7 @@ def run_session(app: App) -> IO[tuple[int, bool]]:
             if app.use_ansi:
                 sys.stdout.write("\x1b[0m\x1b[?25h")
                 sys.stdout.flush()
-        return code, state.quit_requested or code == 130
+        return code, state.phase == "quit" or code == 130
 
     return io(played)
 
@@ -521,8 +603,8 @@ def restart_if_stalled(app: App, state: AppState) -> IO[AppState]:
     return io(restarted)
 
 
-def wait_for_key(app: App) -> IO[bool]:
-    def waited() -> bool:
+def wait_for_key(app: App) -> IO[bool | KeySelectionFailed]:
+    def waited() -> bool | KeySelectionFailed:
         key_source = app.key_source
         file_descriptors = (
             [key_source.file_descriptor] if key_source is not None else []
@@ -530,7 +612,7 @@ def wait_for_key(app: App) -> IO[bool]:
         try:
             ready, _, _ = select.select(file_descriptors, [], [], 0.05)
         except OSError, ValueError:
-            return False
+            return KeySelectionFailed()
         return key_source is not None and key_source.file_descriptor in ready
 
     return io(waited)
@@ -540,31 +622,35 @@ def poll_keys(app: App, state: AppState) -> IO[AppState]:
     return io_bind(wait_for_key(app), read_ready_keys(app, state))
 
 
-def read_ready_keys(app: App, state: AppState) -> Callable[[bool], IO[AppState]]:
-    def continue_with(ready: bool) -> IO[AppState]:
+def read_ready_keys(
+    app: App, state: AppState
+) -> Callable[[bool | KeySelectionFailed], IO[AppState]]:
+    def continue_with(ready: bool | KeySelectionFailed) -> IO[AppState]:
         key_source = app.key_source
-        if not ready or key_source is None:
-            return io_pure(state)
-        return io_bind(
-            read_key_bytes(key_source),
-            lambda data: append_key_bytes(app, key_source, state, data),
-        )
+        match ready, key_source:
+            case (KeySelectionFailed(), _) | (False, _) | (_, None):
+                return io_pure(state)
+            case True, KeySource() as source:
+                return io_bind(
+                    read_key_bytes(source),
+                    lambda data: append_key_bytes(app, source, state, data),
+                )
 
     return continue_with
 
 
-def read_key_bytes(key_source: KeySource) -> IO[bytes]:
-    def read() -> bytes:
+def read_key_bytes(key_source: KeySource) -> IO[bytes | KeyReadFailed]:
+    def read() -> bytes | KeyReadFailed:
         try:
             return os.read(key_source.file_descriptor, 256)
         except OSError:
-            return b""
+            return KeyReadFailed()
 
     return io(read)
 
 
 def append_key_bytes(
-    app: App, key_source: KeySource, state: AppState, data: bytes
+    app: App, key_source: KeySource, state: AppState, data: bytes | KeyReadFailed
 ) -> IO[AppState]:
     return io_bind(
         read_reference(key_source.pending),
@@ -577,9 +663,13 @@ def decode_pending(
     key_source: KeySource,
     state: AppState,
     pending: bytes,
-    data: bytes,
+    data: bytes | KeyReadFailed,
 ) -> IO[AppState]:
-    text, hold = decode_chunk(pending, data)
+    match data:
+        case KeyReadFailed():
+            text, hold = decode_chunk(pending, b"")
+        case _:
+            text, hold = decode_chunk(pending, data)
     return io_bind(
         write_reference(key_source.pending, hold),
         lambda _: interpret_keys(app, state, tuple(text)),
