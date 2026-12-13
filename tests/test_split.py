@@ -85,22 +85,22 @@ def test_empty_paragraphs_dropped() -> None:
 
 
 def test_ellipsis_only_paragraphs_become_spoken_ellipsis() -> None:
-    assert split_paragraphs("One.\n\n...\n\nTwo.") == ("One.", "ellipsis", "Two.")
-    assert split_paragraphs("One.\n\n…\n\nTwo.") == ("One.", "ellipsis", "Two.")
-    assert split_paragraphs("One.\n\n......\n\nTwo.") == ("One.", "ellipsis", "Two.")
+    assert split_paragraphs("One.\n\n...\n\nTwo.") == ("One.", "-", "Two.")
+    assert split_paragraphs("One.\n\n…\n\nTwo.") == ("One.", "-", "Two.")
+    assert split_paragraphs("One.\n\n......\n\nTwo.") == ("One.", "-", "Two.")
     assert split_paragraphs("One.\n\n... ...\n\nTwo.") == (
         "One.",
-        "ellipsis",
+        "-",
         "Two.",
     )
-    assert split_paragraphs("…\n\n. . .") == ("ellipsis", ". . .")
+    assert split_paragraphs("…\n\n. . .") == ("-", ". . .")
 
 
 def test_ellipsis_inside_paragraphs_is_kept() -> None:
     assert split_paragraphs("Wait for it... then go.") == ("Wait for it... then go.",)
     assert split_paragraphs("He said… nothing.\n\n......") == (
         "He said… nothing.",
-        "ellipsis",
+        "-",
     )
 
 

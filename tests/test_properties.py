@@ -15,6 +15,7 @@ from t2s.pure import (
     evictions,
     normalize,
     split_paragraphs,
+    spoken_paragraph_text,
     stream_next_chunk,
     stream_play,
     stream_prime,
@@ -32,7 +33,9 @@ PARAGRAPHS = st.lists(PARAGRAPH_TEXT.filter(bool), max_size=6)
 def test_split_paragraphs_round_trips_joined_normalized_paragraphs(
     paragraphs: list[str],
 ) -> None:
-    assert split_paragraphs("\n\n".join(paragraphs)) == tuple(paragraphs)
+    assert split_paragraphs("\n\n".join(paragraphs)) == tuple(
+        map(spoken_paragraph_text, paragraphs)
+    )
 
 
 @given(st.text(max_size=400))
