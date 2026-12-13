@@ -115,12 +115,19 @@ class Arguments:
 
 
 def arguments_from_namespace(namespace_arguments: argparse.Namespace) -> Arguments:
+    backend_options = namespace_arguments.backend_options
     return Arguments(
         file=namespace_arguments.file,
         daemon=namespace_arguments.daemon,
         client=namespace_arguments.client,
         backend=namespace_arguments.backend,
-        backend_options=tuple(namespace_arguments.backend_options or ()),
+        backend_options=tuple(
+            backend_options
+            if backend_options is not None
+            else ("voice=bf_emma,af_sarah",)
+            if namespace_arguments.backend == "kokoro"
+            else ()
+        ),
         backend_binary=namespace_arguments.backend_binary,
         width=namespace_arguments.width,
         start=namespace_arguments.start,

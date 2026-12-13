@@ -5,9 +5,10 @@
 Read documents aloud on macOS, one paragraph at a time - gapless mpv
 playback, pausable and skippable from the keyboard, with a 72-column
 paragraph display that survives audio device changes. The default
-backend is the built-in `say(1)`; the Gradium Phonon neural models are
-available in-process as an optional backend, and the Kokoro neural model
-is available through the `kokoro-tts` CLI as another optional backend.
+backend is Kokoro via the `kokoro-tts` CLI, using the blended
+`bf_emma,af_sarah` voice, synthesizing 20 paragraphs ahead, with one
+second of silence between paragraphs. The built-in `say(1)` and Gradium
+Phonon neural models are also available as alternative backends.
 
 ## Installation
 
@@ -54,8 +55,8 @@ Keys (read from the terminal even when the text arrives on stdin):
 - `n` / `p` - skip to the next / previous paragraph
 - `q`, `Ctrl-C`, or `Ctrl-D` - quit
 
-Run a persistent foreground daemon and queue documents into it from another
-terminal:
+Run a persistent foreground daemon and queue documents into it from
+another terminal:
 
 ```sh
 t2s --daemon
@@ -63,11 +64,11 @@ t2s --client document.txt
 cat another-document.txt | t2s -c
 ```
 
-The daemon accepts the regular playback and synthesis options at startup.
-Queued documents are batched into one playback run when available together,
-so `--ahead` can synthesize across their paragraph boundaries. It stays
-available between batches. Press `q`, `Ctrl-C`, or `Ctrl-D` in the daemon's
-terminal to stop it.
+The daemon accepts the regular playback and synthesis options at
+startup. Queued documents are batched into one playback run when
+available together, so `--ahead` can synthesize across their paragraph
+boundaries. It stays available between batches. Press `q`, `Ctrl-C`, or
+`Ctrl-D` in the daemon's terminal to stop it.
 
 More examples:
 

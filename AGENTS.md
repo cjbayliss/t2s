@@ -109,8 +109,8 @@ infer exactly; they are noise. Never use legacy aliases such as
 always use the modern runtime syntax shown below.
 
 ```python
-def parse_timestamp(raw: str) -> int:
-    ...
+def parse_timestamp(raw: str) -> int: ...
+
 
 rate_limit: Final = 10
 pending: list[str] = []
@@ -130,8 +130,8 @@ generics (`list[int]`, `dict[str, int]`, `tuple[int, ...]`) instead of
 write it.
 
 ```python
-def find_user(identifier: int) -> UserLookupResult:
-    ...
+def find_user(identifier: int) -> UserLookupResult: ...
+
 
 def lengths(texts: list[str]) -> dict[str, int]:
     return {text: len(text) for text in texts}
@@ -152,10 +152,12 @@ without `frozen=True`, and never mutate a dataclass instance - use
 ```python
 from dataclasses import dataclass, replace
 
+
 @dataclass(frozen=True, slots=True)
 class ConnectionSettings:
     maximum_allowed_connections: int
     timeout_in_seconds: float
+
 
 retry_settings = replace(connection_settings, timeout_in_seconds=5.0)
 ```

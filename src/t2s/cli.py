@@ -66,9 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-B",
         "--backend",
-        default="say",
+        default="kokoro",
         choices=["say", "phonon", "kokoro"],
-        help="synthesis backend: say (macOS say(1) subprocess, default), "
+        help="synthesis backend: say (macOS say(1) subprocess), "
         "phonon (in-process Gradium Phonon via the ptts package), or "
         "kokoro (kokoro-tts subprocess; the ONNX model and voices file "
         "are downloaded once to $XDG_DATA_HOME/t2s/kokoro)",
@@ -114,10 +114,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ahead",
         type=int,
-        default=3,
+        default=20,
         metavar="N",
-        help="paragraphs to synthesize ahead of playback "
-        "(default: 3; raise for slow premium voices)",
+        help="paragraphs to synthesize ahead of playback (default: 20)",
     )
     parser.add_argument(
         "--cache-dir",
@@ -146,9 +145,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--gap",
         type=int,
-        default=0,
+        default=1000,
         metavar="MS",
-        help="silence between paragraphs in milliseconds (default: 0; "
+        help="silence between paragraphs in milliseconds (default: 1000; "
         "baked into the synthesized audio)",
     )
     parser.add_argument(

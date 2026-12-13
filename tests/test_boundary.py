@@ -19,23 +19,27 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
     defaults = arguments_from_namespace(build_parser().parse_args([]))
     assert defaults == Arguments(
         file="-",
-        backend="say",
-        backend_options=(),
+        backend="kokoro",
+        backend_options=("voice=bf_emma,af_sarah",),
         backend_binary=None,
         width=72,
         start=1,
         split_long=None,
-        ahead=3,
+        ahead=20,
         cache_directory=None,
         cache_limit_megabytes=256.0,
-        gap_milliseconds=0,
+        gap_milliseconds=1000,
         player="mpv",
         speed=1.0,
     )
+    say_defaults = arguments_from_namespace(build_parser().parse_args(["-B", "say"]))
+    assert say_defaults.backend_options == ()
     overrides = arguments_from_namespace(
         build_parser().parse_args(
             [
                 "book.txt",
+                "-B",
+                "say",
                 "-O",
                 "voice=Fred",
                 "-O",
