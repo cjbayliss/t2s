@@ -350,6 +350,56 @@ def run_kokoro_doc(
     return result, cache, kokoro_data
 
 
+def run_kokoro_mlx_doc(
+    fakes: Fakes,
+    tmp_path: Path,
+    text: str,
+    *extra: str,
+    environment_extra: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    doc = tmp_path / "doc.txt"
+    doc.write_text(text)
+    cache = tmp_path / "cache"
+    arguments = [
+        str(doc),
+        "--cache-dir",
+        str(cache),
+        "-B",
+        "kokoro-mlx",
+        "--backend-bin",
+        fakes.kokoro_binary,
+        *extra,
+    ]
+    result = run_t2s(arguments, fakes, environment_extra=environment_extra)
+    return result, cache
+
+
+def test_kokoro_mlx_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> None:
+    result, _ = run_kokoro_mlx_doc(fakes, tmp_path, DOC)
+    assert result.returncode == 0, result.stderr
+    for marker in ("1/3", "2/3", "3/3"):
+        assert marker in result.stdout
+    assert "done" in result.stdout
+    assert result.stderr == ""
+    assert fakes.kokoro_played_texts(fakes.mpv_log) == list(PARAGRAPHS)
+    invocations = fakes.kokoro_invocation_lines()
+    assert len(invocations) == 3
+    for line in invocations:
+        assert "--model\tmlx-community/Kokoro-82M-bf16" in line
+        assert "--voice\tbf_emma,af_sarah" in line
+        assert "--lang\ten-us" in line
+        assert "--speed\t1.0" in line
+
+
+def test_kokoro_mlx_backend_unknown_option_exits_before_playback(
+    fakes: Fakes, tmp_path: Path
+) -> None:
+    result, _ = run_kokoro_mlx_doc(fakes, tmp_path, DOC, "-O", "voices=x.bin")
+    assert result.returncode == 2
+    assert "unknown kokoro-mlx option 'voices'" in result.stderr
+    assert not fakes.mpv_log.exists()
+
+
 def test_kokoro_backend_reads_all_paragraphs(fakes: Fakes, tmp_path: Path) -> None:
     result, _, kokoro_data = run_kokoro_doc(fakes, tmp_path, DOC)
     assert result.returncode == 0, result.stderr

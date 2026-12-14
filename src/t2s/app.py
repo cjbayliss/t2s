@@ -41,6 +41,13 @@ from t2s.kokoro import (
     parse_kokoro_settings,
     resolve_kokoro_data_directory,
 )
+from t2s.kokoro_mlx import (
+    KokoroMlxSettings,
+    ensure_kokoro_mlx_backend,
+    kokoro_mlx_command,
+    parse_kokoro_mlx_settings,
+    resolve_kokoro_mlx_data_directory,
+)
 from t2s.monads import (
     IO,
     Failure,
@@ -93,6 +100,7 @@ from t2s.pure import (
     wrap_offsets,
 )
 from t2s.synthesis import (
+    KokoroMlxPlan,
     KokoroPlan,
     SayPlan,
     SynthesisFailed,
@@ -134,7 +142,7 @@ class Arguments:
 
 def backend_from_namespace(raw: str) -> Backend:
     match raw:
-        case "say" | "phonon" | "kokoro" as backend:
+        case "say" | "phonon" | "kokoro" | "kokoro-mlx" as backend:
             return backend
     raise AssertionError(f"argparse restricts --backend choices, got '{raw}'")
 
@@ -147,7 +155,7 @@ def player_from_namespace(raw: str) -> EngineChoice:
 
 
 type RunMode = Literal["foreground", "daemon", "client"]
-type Backend = Literal["say", "phonon", "kokoro"]
+type Backend = Literal["say", "phonon", "kokoro", "kokoro-mlx"]
 
 
 def arguments_from_namespace(
@@ -169,7 +177,7 @@ def arguments_from_namespace(
             backend_options
             if backend_options is not None
             else ("voice=bf_emma,af_sarah",)
-            if namespace_arguments.backend == "kokoro"
+            if namespace_arguments.backend in ("kokoro", "kokoro-mlx")
             else ()
         ),
         backend_binary=namespace_arguments.backend_binary,
@@ -302,6 +310,13 @@ def synthesis_startup(
                     arguments, backend_binary, environment, kokoro_settings
                 ),
             )
+        case "kokoro-mlx":
+            return io_result_bind(
+                io_pure(parse_kokoro_mlx_settings(arguments.backend_options)),
+                lambda mlx_settings: kokoro_mlx_startup_plan(
+                    arguments, environment, mlx_settings
+                ),
+            )
 
 
 def say_startup_plan(
@@ -371,6 +386,39 @@ def planned_kokoro_startup(
                 )
 
     return planned
+
+
+def kokoro_mlx_startup_plan(
+    arguments: Arguments,
+    environment: Mapping[str, str],
+    mlx_settings: KokoroMlxSettings,
+) -> IO[Result[StartupPlan, StartupError]]:
+    if arguments.backend_binary is not None:
+        return io_pure(
+            planned_kokoro_mlx_startup(
+                arguments, Path(arguments.backend_binary), mlx_settings
+            )
+        )
+
+    def with_data_directory(home: Path) -> IO[Result[StartupPlan, StartupError]]:
+        data_directory = resolve_kokoro_mlx_data_directory(environment, home)
+        return io_result_bind(
+            ensure_kokoro_mlx_backend(mlx_settings, data_directory),
+            lambda adapter_path: io_pure(
+                planned_kokoro_mlx_startup(arguments, adapter_path, mlx_settings)
+            ),
+        )
+
+    return io_bind(home_directory(), with_data_directory)
+
+
+def planned_kokoro_mlx_startup(
+    arguments: Arguments,
+    adapter_path: Path,
+    mlx_settings: KokoroMlxSettings,
+) -> Result[StartupPlan, StartupError]:
+    plan = KokoroMlxPlan(command=kokoro_mlx_command(adapter_path, mlx_settings))
+    return Success((plan, (*arguments.backend_options, mlx_settings.model)))
 
 
 def build_app(

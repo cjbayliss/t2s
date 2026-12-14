@@ -8,7 +8,8 @@ paragraph display that survives audio device changes. The default
 backend is Kokoro via the `kokoro-tts` CLI, using the blended
 `bf_emma,af_sarah` voice, synthesizing 20 paragraphs ahead, with one
 second of silence between paragraphs. The built-in `say(1)` and Gradium
-Phonon neural models are also available as alternative backends.
+Phonon neural models are also available as alternative backends, along
+with a Metal GPU Kokoro backend (`kokoro-mlx`) for Apple Silicon Macs.
 
 ## Installation
 
@@ -33,6 +34,8 @@ uv tool install git+https://github.com/cjbayliss/t2s --with ptts
 - Optional: the `ptts` Python package for the optional Phonon backend
 - Optional: the `kokoro-tts` CLI for the optional Kokoro backend
   (`uv tool install kokoro-tts`)
+- Optional (kokoro-mlx backend): Apple Silicon Mac running macOS 13.5 or
+  later, with `uv` on PATH
 - Optional (if using the say backend): macOS
 
 ## Usage
@@ -88,6 +91,9 @@ t2s -B phonon -O voice=Easton -O duration_delta=-0.1 document.txt
 # Kokoro backend with a blended voice (downloads the model and voices
 # file once to $XDG_DATA_HOME/t2s/kokoro on first use)
 t2s -B kokoro -O voice=bf_emma,af_sarah document.txt
+
+# Metal GPU Kokoro backend on Apple Silicon (same blended voice)
+t2s -B kokoro-mlx -O voice=bf_emma,af_sarah document.txt
 ```
 
 Each paragraph is synthesized ahead of playback into an audio cache and

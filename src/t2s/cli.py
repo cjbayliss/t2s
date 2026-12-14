@@ -72,11 +72,15 @@ def build_parser() -> argparse.ArgumentParser:
         "-B",
         "--backend",
         default="kokoro",
-        choices=["say", "phonon", "kokoro"],
+        choices=["say", "phonon", "kokoro", "kokoro-mlx"],
         help="synthesis backend: say (macOS say(1) subprocess), "
-        "phonon (in-process Gradium Phonon via the ptts package), or "
+        "phonon (in-process Gradium Phonon via the ptts package), "
         "kokoro (kokoro-tts subprocess; the ONNX model and voices file "
-        "are downloaded once to $XDG_DATA_HOME/t2s/kokoro)",
+        "are downloaded once to $XDG_DATA_HOME/t2s/kokoro), or "
+        "kokoro-mlx (Kokoro on the Metal GPU via mlx-audio, run in an "
+        "isolated uv environment; requires uv on PATH and Apple "
+        "Silicon, packages and model weights are prepared once to "
+        "$XDG_DATA_HOME/t2s/kokoro-mlx)",
     )
     parser.add_argument(
         "-O",
@@ -93,7 +97,10 @@ def build_parser() -> argparse.ArgumentParser:
         "cfg_coef, eos_threshold, duration_delta; "
         "for kokoro, keys are named settings: voice, lang, speed, "
         "model, voices (model and voices override the downloaded "
-        "files and skip the download)",
+        "files and skip the download); "
+        "for kokoro-mlx, keys are named settings: voice, lang, speed, "
+        "model (voice accepts a blend spec, optionally weighted, "
+        "e.g. af_bella:0.6,af_sarah:0.4)",
     )
     parser.add_argument(
         "--width",
@@ -145,7 +152,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="backend binary to run (default: the backend's own binary - "
         "say for the say backend, kokoro-tts for the kokoro backend - "
-        "or $T2S_BACKEND_BIN); useful for testing with a fake",
+        "or $T2S_BACKEND_BIN; for kokoro-mlx, the adapter script path, "
+        "which skips materialization and warmup); useful for testing "
+        "with a fake",
     )
     parser.add_argument(
         "--gap",

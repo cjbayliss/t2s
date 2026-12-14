@@ -97,7 +97,13 @@ class KokoroPlan:
     command: tuple[str, ...]
 
 
-type SynthesisPlan = SayPlan | KokoroPlan | PhononPlan
+@final
+@dataclass(frozen=True, slots=True)
+class KokoroMlxPlan:
+    command: tuple[str, ...]
+
+
+type SynthesisPlan = SayPlan | KokoroPlan | PhononPlan | KokoroMlxPlan
 
 
 @final
@@ -436,6 +442,12 @@ def synthesized_output(worker: SynthesisWorker, index: int) -> IO[SynthesisOutpu
                 lambda error: SynthesisOutput(partial_file_path, error),
             )
         case KokoroPlan(command=command):
+            partial_file_path = path.with_name(f"{path.stem}.part.wav")
+            return io_map(
+                render_process(run_kokoro, command, paragraph, partial_file_path),
+                lambda error: SynthesisOutput(partial_file_path, error),
+            )
+        case KokoroMlxPlan(command=command):
             partial_file_path = path.with_name(f"{path.stem}.part.wav")
             return io_map(
                 render_process(run_kokoro, command, paragraph, partial_file_path),

@@ -44,6 +44,9 @@ def test_arguments_from_namespace_maps_defaults_and_overrides() -> None:
     )
     say_defaults = parsed(["-B", "say"])
     assert say_defaults.backend_options == ()
+    mlx_defaults = parsed(["-B", "kokoro-mlx"])
+    assert mlx_defaults.backend == "kokoro-mlx"
+    assert mlx_defaults.backend_options == ("voice=bf_emma,af_sarah",)
     overrides = parsed(
         [
             "book.txt",
